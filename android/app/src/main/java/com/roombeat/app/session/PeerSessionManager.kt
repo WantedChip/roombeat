@@ -46,7 +46,7 @@ data class PeerNode(
         get() = state != PeerConnectionState.CONNECTED
 
     val formattedRtt: String
-        get() = String.format(Locale.US, "±%.1fms · 0.0%% loss", rttMs)
+        get() = if (rttMs > 0.0) String.format(Locale.US, "±%.1f ms", rttMs) else "Measuring..."
 
     val formattedVolumeDb: String
         get() = volumeToDbString(if (isMuted) 0.0f else volume)
@@ -156,7 +156,7 @@ class PeerSessionManager(
     fun handleIncomingPacket(
         packet: RoomBeatPacket,
         senderId: String,
-        senderAddress: String = "127.0.0.1",
+        senderAddress: String = "",
         senderName: String? = null
     ): RoomBeatPacket? {
         return when (packet) {

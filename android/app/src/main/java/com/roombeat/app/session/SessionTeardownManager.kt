@@ -4,6 +4,8 @@ import android.util.Log
 import com.roombeat.app.audio.AudioEngineState
 import com.roombeat.app.audio.NativeAudioEngine
 import com.roombeat.app.network.client.ClientSocketConnection
+import com.roombeat.app.network.discovery.LanDiscoveryAdvertiser
+import com.roombeat.app.network.discovery.LanRoomDiscoveryManager
 import com.roombeat.app.network.discovery.NsdClientDiscovery
 import com.roombeat.app.network.discovery.NsdHostService
 import com.roombeat.app.network.multicast.MulticastBroadcaster
@@ -62,7 +64,7 @@ sealed interface RecoveryState {
 /**
  * Centralized session teardown and unexpected disconnect recovery coordinator.
  *
- * Implements sub-phase v0.8.3:
+ * Responsibilities:
  * 1. Host Session Termination Flow:
  *    - Broadcasts [RoomBeatPacket.SessionEnd] to all connected peers.
  *    - Executes clean 50ms audio fade-out to prevent pops/clicks before stopping streams.
@@ -96,6 +98,8 @@ class SessionTeardownManager(
     var clientSocket: ClientSocketConnection? = null,
     var nsdHostService: NsdHostService? = null,
     var nsdClientDiscovery: NsdClientDiscovery? = null,
+    var lanAdvertiser: LanDiscoveryAdvertiser? = null,
+    var lanDiscoveryManager: LanRoomDiscoveryManager? = null,
     var multicastBroadcaster: MulticastBroadcaster? = null,
     var multicastReceiver: MulticastReceiver? = null,
     var onStopForegroundService: (() -> Unit)? = null,
@@ -262,6 +266,11 @@ class SessionTeardownManager(
                 Log.w(TAG, "Error unregistering NSD host service: ${e.message}")
             }
             try {
+                lanAdvertiser?.stop()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error stopping LAN discovery advertiser: ${e.message}")
+            }
+            try {
                 multicastBroadcaster?.close()
             } catch (e: Exception) {
                 Log.w(TAG, "Error closing multicast broadcaster: ${e.message}")
@@ -369,6 +378,11 @@ class SessionTeardownManager(
                 nsdClientDiscovery?.stopDiscovery()
             } catch (e: Exception) {
                 Log.w(TAG, "Error stopping NSD discovery: ${e.message}")
+            }
+            try {
+                lanDiscoveryManager?.stopDiscovery()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error stopping LAN discovery manager: ${e.message}")
             }
             try {
                 multicastReceiver?.close()

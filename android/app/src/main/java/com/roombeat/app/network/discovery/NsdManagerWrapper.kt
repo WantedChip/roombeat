@@ -3,7 +3,9 @@ package com.roombeat.app.network.discovery
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.os.Build
 import android.util.Log
+import java.net.Inet4Address
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
@@ -300,7 +302,7 @@ class AndroidNsdManagerWrapper(
 
         val listener = object : NsdManager.ResolveListener {
             override fun onServiceResolved(resolvedInfo: NsdServiceInfo) {
-                val host = resolvedInfo.host?.hostAddress
+                val host = extractIpv4Host(resolvedInfo)
                 val port = resolvedInfo.port
                 val attributes = convertAttributes(resolvedInfo.attributes)
 
@@ -334,6 +336,19 @@ class AndroidNsdManagerWrapper(
             isResolving.set(false)
             processNextResolve()
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractIpv4Host(info: NsdServiceInfo): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val ipv4 = info.hostAddresses.firstOrNull { it is Inet4Address && !it.isLoopbackAddress && !it.isAnyLocalAddress }
+            if (ipv4 != null) return ipv4.hostAddress
+        }
+        val legacyHost = info.host
+        if (legacyHost is Inet4Address && !legacyHost.isLoopbackAddress && !legacyHost.isAnyLocalAddress) {
+            return legacyHost.hostAddress
+        }
+        return legacyHost?.hostAddress
     }
 
     private fun convertAttributes(rawAttributes: Map<String, ByteArray>?): Map<String, String> {

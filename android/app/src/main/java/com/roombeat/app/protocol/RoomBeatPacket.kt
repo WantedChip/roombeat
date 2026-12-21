@@ -6,8 +6,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonClassDiscriminator
 
 /**
- * Sealed class hierarchy modeling all RoomBeat protocol messages defined in Roadmap §11.
- * Supports polymorphic JSON serialization using the "type" discriminator matching Roadmap §11 names.
+ * Sealed class hierarchy modeling all RoomBeat control and streaming protocol messages.
+ * Supports polymorphic JSON serialization using the "type" discriminator.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -15,7 +15,7 @@ import kotlinx.serialization.json.JsonClassDiscriminator
 sealed interface RoomBeatPacket {
 
     /**
-     * Uppercase type discriminator tag matching Roadmap §11 message name.
+     * Uppercase type discriminator tag identifying the message kind.
      */
     val packetType: String
 

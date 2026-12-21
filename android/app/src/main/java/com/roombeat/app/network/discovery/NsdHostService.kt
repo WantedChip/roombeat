@@ -44,12 +44,15 @@ class NsdHostService(
         /**
          * Default protocol version.
          */
-        const val DEFAULT_VERSION = "0.2.2"
+        const val DEFAULT_VERSION = "1.1.0"
 
         // TXT record attribute keys
         const val ATTRIBUTE_SESSION_ID = "sessionId"
         const val ATTRIBUTE_HOST_MODEL = "hostDeviceModel"
         const val ATTRIBUTE_VERSION = "version"
+        const val ATTRIBUTE_ROOM_NAME = "roomName"
+        const val ATTRIBUTE_PIN = "pin"
+        const val ATTRIBUTE_PEER_COUNT = "peerCount"
 
         /**
          * Safe default device model resolver working across Android runtime and JVM test stubs.
@@ -159,7 +162,10 @@ class NsdHostService(
         hostDeviceModel: String = defaultDeviceModel(),
         version: String = DEFAULT_VERSION,
         serviceName: String = "RoomBeat-$sessionId",
-        customAttributes: Map<String, String> = emptyMap()
+        customAttributes: Map<String, String> = emptyMap(),
+        roomName: String = "",
+        pin: String = "",
+        peerCount: Int = 0
     ): Boolean = synchronized(lock) {
         if (_state.value == HostRegistrationState.REGISTERED || _state.value == HostRegistrationState.REGISTERING) {
             Log.w(TAG, "Service is already registered or registering")
@@ -182,6 +188,9 @@ class NsdHostService(
             put(ATTRIBUTE_SESSION_ID, sessionId)
             put(ATTRIBUTE_HOST_MODEL, hostDeviceModel)
             put(ATTRIBUTE_VERSION, version)
+            if (roomName.isNotBlank()) put(ATTRIBUTE_ROOM_NAME, roomName)
+            if (pin.isNotBlank()) put(ATTRIBUTE_PIN, pin)
+            if (peerCount >= 0) put(ATTRIBUTE_PEER_COUNT, peerCount.toString())
             putAll(customAttributes)
         }
 

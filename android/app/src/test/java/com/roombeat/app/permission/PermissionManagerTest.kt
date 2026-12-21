@@ -187,5 +187,41 @@ class PermissionManagerTest {
 
         assertNotNull(captureRationale)
         assertTrue(captureRationale.contains("recording", ignoreCase = true))
+
+        val nearbyRationale = PermissionManager.getRationale(PermissionManager.PERMISSION_NEARBY_WIFI_DEVICES)
+        assertTrue(nearbyRationale.contains("Wi-Fi", ignoreCase = true))
+
+        val cameraRationale = PermissionManager.getRationale(PermissionManager.PERMISSION_CAMERA)
+        assertTrue(cameraRationale.contains("camera", ignoreCase = true))
+    }
+
+    @Test
+    fun testNearbyWifiDevicesAndCameraPermissions() {
+        val fakeContext = FakeContext()
+
+        // API 30-32 does not gate NEARBY_WIFI_DEVICES at runtime
+        assertTrue(PermissionManager.hasNearbyWifiDevicesPermission(fakeContext, sdkInt = 32))
+        assertFalse(PermissionManager.hasNearbyWifiDevicesPermission(fakeContext, sdkInt = 33))
+        grantedSet.add(PermissionManager.PERMISSION_NEARBY_WIFI_DEVICES)
+        assertTrue(PermissionManager.hasNearbyWifiDevicesPermission(fakeContext, sdkInt = 33))
+
+        // Discovery permissions per API
+        assertTrue(PermissionManager.getRequiredDiscoveryPermissions(sdkInt = 30).isEmpty())
+        assertEquals(
+            listOf(PermissionManager.PERMISSION_NEARBY_WIFI_DEVICES),
+            PermissionManager.getRequiredDiscoveryPermissions(sdkInt = 34)
+        )
+        assertEquals(
+            listOf(
+                PermissionManager.PERMISSION_ACCESS_LOCAL_NETWORK,
+                PermissionManager.PERMISSION_NEARBY_WIFI_DEVICES
+            ),
+            PermissionManager.getRequiredDiscoveryPermissions(sdkInt = 37)
+        )
+
+        // Camera permission
+        assertFalse(PermissionManager.hasCameraPermission(fakeContext))
+        grantedSet.add(PermissionManager.PERMISSION_CAMERA)
+        assertTrue(PermissionManager.hasCameraPermission(fakeContext))
     }
 }

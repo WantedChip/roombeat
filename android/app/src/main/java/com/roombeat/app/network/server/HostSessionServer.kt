@@ -132,7 +132,15 @@ class HostSessionServer(
 
         _state.value = ServerState.STARTING
         val targetHost = bindHost ?: NetworkInterfaceHelper.resolveBestHostAddress()
-        val inetAddress = if (targetHost == "0.0.0.0" || targetHost.isBlank()) {
+        if (targetHost.isNullOrBlank()) {
+            _state.value = ServerState.ERROR
+            val ex = IOException(
+                "No active Wi-Fi or hotspot connection detected. Connect to Wi-Fi or enable your hotspot to create a room."
+            )
+            listener?.onError(ex)
+            throw ex
+        }
+        val inetAddress = if (targetHost == "0.0.0.0") {
             null
         } else {
             InetAddress.getByName(targetHost)

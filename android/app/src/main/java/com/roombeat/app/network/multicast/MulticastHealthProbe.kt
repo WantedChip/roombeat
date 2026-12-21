@@ -497,6 +497,8 @@ class MulticastHealthProbe(
                 )
             )
             throw e
+        } finally {
+            releaseLock()
         }
         sentCount
     }
@@ -558,6 +560,7 @@ class MulticastHealthProbe(
             try {
                 socket.leaveGroup(multicastAddress, multicastPort)
             } catch (_: Exception) {}
+            releaseLock()
         }
 
         val receivedCount = receivedSeqs.size

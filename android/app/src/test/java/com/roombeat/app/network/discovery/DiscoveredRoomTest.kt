@@ -56,6 +56,29 @@ class DiscoveredRoomTest {
 
         val invalidPortTooHigh = validRoom.copy(port = 65536)
         assertFalse(invalidPortTooHigh.isValid)
+
+        val loopbackHost = validRoom.copy(hostAddress = "127.0.0.1")
+        assertFalse(loopbackHost.isValid)
+
+        val anyLocalHost = validRoom.copy(hostAddress = "0.0.0.0")
+        assertFalse(anyLocalHost.isValid)
+    }
+
+    @Test
+    fun `test DiscoveredRoom consumer helpers`() {
+        val room = DiscoveredRoom(
+            sessionId = "sess-99",
+            serviceName = "RoomBeat-99",
+            hostAddress = "192.168.1.25",
+            port = 8080,
+            hostDeviceModel = "Pixel 9",
+            attributes = mapOf("roomName" to "Living Room", "pin" to "482910", "peerCount" to "3"),
+            discoverySource = DiscoveredRoom.SOURCE_UDP
+        )
+        assertEquals("482910", room.pin)
+        assertEquals("Living Room", room.displayName)
+        assertEquals(3, room.effectivePeerCount)
+        assertEquals(DiscoveredRoom.SOURCE_UDP, room.discoverySource)
     }
 
     @Test

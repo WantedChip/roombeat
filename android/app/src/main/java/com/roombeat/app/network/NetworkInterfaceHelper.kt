@@ -7,33 +7,38 @@ import java.util.Collections
 import java.util.Enumeration
 
 /**
- * Helper to detect local network interfaces and extract the active IPv4 address
- * for Wi-Fi or Hotspot operation in RoomBeat.
+ * Helper to detect local network interfaces and extract the active LAN IPv4 address
+ * for Wi-Fi or Portable Hotspot operation in RoomBeat.
+ *
+ * Strictly ignores loopback, cellular, VPN/tunnel, virtual, and link-local (169.254.x.x)
+ * interfaces so RoomBeat never advertises an unreachable address.
  */
 object NetworkInterfaceHelper {
 
-    const val DEFAULT_LOOPBACK_IP = "127.0.0.1"
     const val DEFAULT_SERVER_PORT = 8080
     val PORT_FALLBACK_RANGE = 8080..8089
+    const val LIMITED_BROADCAST_ADDRESS = "255.255.255.255"
 
     /**
-     * Information about a discovered network address.
+     * Information about a usable local LAN network address.
      */
     data class NetworkAddressInfo(
         val interfaceName: String,
         val ipAddress: String,
         val isHotspot: Boolean,
-        val isWifi: Boolean
+        val isWifi: Boolean,
+        val broadcastAddress: String? = null
     )
 
     /**
-     * Pure representation of a network interface to support testability.
+     * Pure representation of a network interface to support deterministic unit testing.
      */
     data class DiscoveredInterface(
         val name: String,
         val isUp: Boolean,
         val isLoopback: Boolean,
-        val addresses: List<InetAddress>
+        val addresses: List<InetAddress>,
+        val broadcastAddresses: List<InetAddress> = emptyList()
     )
 
     // Regex patterns for mobile Hotspot / SoftAP interfaces (ap0, softap0, swlan0, p2p0, etc.)
@@ -42,11 +47,45 @@ object NetworkInterfaceHelper {
     // Regex patterns for mobile Wi-Fi client interfaces (wlan0, tiwlan0, etc.)
     private val WIFI_REGEX = Regex("^(wlan|tiwlan).*$", RegexOption.IGNORE_CASE)
 
+    // Regex patterns for cellular / mobile data interfaces that must never be used for LAN rooms
+    private val CELLULAR_REGEX = Regex(
+        "^(rmnet|v4-rmnet|ccmni|wwan|seth_w|svnet|qmi|clat|pdp|embms|epdg).*$",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Regex patterns for VPN, tunnel, loopback, and virtual interfaces
+    private val VPN_OR_VIRTUAL_REGEX = Regex(
+        "^(tun|tap|ppp|ipsec|wg|dummy|veth|sit|bond|bridge|virbr|docker|lo|ifb|gre).*$",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Checks if an interface name is a known cellular data interface.
+     */
+    fun isCellularInterface(name: String): Boolean {
+        return CELLULAR_REGEX.matches(name.lowercase())
+    }
+
+    /**
+     * Checks if an interface name is a VPN, tunnel, loopback, or virtual interface.
+     */
+    fun isVpnOrVirtualInterface(name: String): Boolean {
+        return VPN_OR_VIRTUAL_REGEX.matches(name.lowercase())
+    }
+
+    /**
+     * Checks if an interface should be excluded from local Wi-Fi/Hotspot LAN discovery.
+     */
+    fun isIgnoredInterface(name: String): Boolean {
+        return isCellularInterface(name) || isVpnOrVirtualInterface(name)
+    }
+
     /**
      * Checks if an interface name is a known hotspot/AP interface.
      */
     fun isHotspotInterface(name: String): Boolean {
         val lower = name.lowercase()
+        if (isIgnoredInterface(lower)) return false
         return HOTSPOT_REGEX.matches(lower) || lower.contains("softap") || lower.startsWith("ap")
     }
 
@@ -55,23 +94,8 @@ object NetworkInterfaceHelper {
      */
     fun isWifiInterface(name: String): Boolean {
         val lower = name.lowercase()
+        if (isIgnoredInterface(lower)) return false
         return (WIFI_REGEX.matches(lower) || lower.startsWith("wlan")) && !isHotspotInterface(name)
-    }
-
-    /**
-     * Validates whether an [InetAddress] is a usable IPv4 address:
-     * - Must be an IPv4 address
-     * - Must NOT be loopback (127.0.0.0/8)
-     * - Must NOT be any-local (0.0.0.0)
-     */
-    fun isUsableIpv4(address: InetAddress): Boolean {
-        if (address !is Inet4Address) return false
-        if (address.isLoopbackAddress) return false
-        if (address.isAnyLocalAddress) return false
-        val host = address.hostAddress ?: return false
-        if (host.startsWith("127.")) return false
-        if (host == "0.0.0.0") return false
-        return true
     }
 
     /**
@@ -82,22 +106,56 @@ object NetworkInterfaceHelper {
     }
 
     /**
-     * Resolves the best active IPv4 address among a list of discovered interfaces.
+     * Checks if a raw IPv4 string is loopback (`127.x.x.x`) or unspecified (`0.0.0.0`).
+     */
+    fun isLoopbackOrAnyLocal(ipAddress: String?): Boolean {
+        if (ipAddress.isNullOrBlank()) return true
+        val trimmed = ipAddress.trim()
+        return trimmed.startsWith("127.") ||
+            trimmed == "0.0.0.0" ||
+            trimmed == "::1" ||
+            trimmed.equals("localhost", ignoreCase = true)
+    }
+
+    /**
+     * Validates whether an [InetAddress] is a usable local LAN IPv4 address:
+     * - Must be an IPv4 address
+     * - Must NOT be loopback (127.0.0.0/8)
+     * - Must NOT be any-local (0.0.0.0)
+     * - Must NOT be multicast (224.0.0.0/4)
+     * - Must NOT be link-local (169.254.0.0/16)
+     */
+    fun isUsableIpv4(address: InetAddress): Boolean {
+        if (address !is Inet4Address) return false
+        if (address.isLoopbackAddress) return false
+        if (address.isAnyLocalAddress) return false
+        if (address.isMulticastAddress) return false
+        if (isLinkLocalIpv4(address)) return false
+        val host = address.hostAddress ?: return false
+        if (host.startsWith("127.")) return false
+        if (host == "0.0.0.0") return false
+        return true
+    }
+
+    /**
+     * Resolves the best active local LAN IPv4 address among discovered interfaces.
      * Priority:
-     * 1. Active Hotspot interface with valid non-link-local IPv4
+     * 1. Active Hotspot / SoftAP interface with valid non-link-local IPv4
      * 2. Active Wi-Fi interface with valid non-link-local IPv4
-     * 3. Any other active non-loopback interface with valid non-link-local IPv4
-     * 4. Any active interface with link-local IPv4
-     * 5. null (caller may fallback to loopback)
+     * 3. Any other active non-ignored, non-loopback interface (e.g. Ethernet) with valid IPv4
+     * 4. null when Wi-Fi and Hotspot are unavailable
      */
     fun findBestHostAddress(interfaces: List<DiscoveredInterface>): NetworkAddressInfo? {
         val candidates = mutableListOf<NetworkAddressInfo>()
 
         for (iface in interfaces) {
-            if (!iface.isUp || iface.isLoopback) continue
+            if (!iface.isUp || iface.isLoopback || isIgnoredInterface(iface.name)) continue
 
             val isHotspot = isHotspotInterface(iface.name)
             val isWifi = isWifiInterface(iface.name)
+            val broadcastIp = iface.broadcastAddresses
+                .firstOrNull { it is Inet4Address && !it.isLoopbackAddress && !it.isAnyLocalAddress }
+                ?.hostAddress
 
             for (addr in iface.addresses) {
                 if (isUsableIpv4(addr)) {
@@ -107,7 +165,8 @@ object NetworkInterfaceHelper {
                             interfaceName = iface.name,
                             ipAddress = hostAddress,
                             isHotspot = isHotspot,
-                            isWifi = isWifi
+                            isWifi = isWifi,
+                            broadcastAddress = broadcastIp
                         )
                     )
                 }
@@ -116,20 +175,34 @@ object NetworkInterfaceHelper {
 
         if (candidates.isEmpty()) return null
 
-        // 1. Hotspot non-link-local
-        val hotspotNonLinkLocal = candidates.firstOrNull { it.isHotspot && !it.ipAddress.startsWith("169.254.") }
-        if (hotspotNonLinkLocal != null) return hotspotNonLinkLocal
+        // 1. Hotspot / Portable AP
+        candidates.firstOrNull { it.isHotspot }?.let { return it }
 
-        // 2. Wi-Fi non-link-local
-        val wifiNonLinkLocal = candidates.firstOrNull { it.isWifi && !it.ipAddress.startsWith("169.254.") }
-        if (wifiNonLinkLocal != null) return wifiNonLinkLocal
+        // 2. Wi-Fi client
+        candidates.firstOrNull { it.isWifi }?.let { return it }
 
-        // 3. Other non-link-local
-        val otherNonLinkLocal = candidates.firstOrNull { !it.ipAddress.startsWith("169.254.") }
-        if (otherNonLinkLocal != null) return otherNonLinkLocal
-
-        // 4. Fallback to any candidate (even link-local)
+        // 3. Other non-ignored LAN interface (e.g. Ethernet)
         return candidates.first()
+    }
+
+    /**
+     * Collects subnet broadcast IPv4 addresses for active Wi-Fi/Hotspot interfaces,
+     * falling back to [LIMITED_BROADCAST_ADDRESS] (`255.255.255.255`).
+     */
+    fun findBroadcastAddresses(interfaces: List<DiscoveredInterface>): List<String> {
+        val result = linkedSetOf<String>()
+        for (iface in interfaces) {
+            if (!iface.isUp || iface.isLoopback || isIgnoredInterface(iface.name)) continue
+            if (!isHotspotInterface(iface.name) && !isWifiInterface(iface.name)) continue
+            for (bcast in iface.broadcastAddresses) {
+                val host = bcast.hostAddress
+                if (bcast is Inet4Address && !host.isNullOrBlank() && !isLoopbackOrAnyLocal(host)) {
+                    result.add(host)
+                }
+            }
+        }
+        result.add(LIMITED_BROADCAST_ADDRESS)
+        return result.toList()
     }
 
     /**
@@ -141,15 +214,22 @@ object NetworkInterfaceHelper {
             val enumeration: Enumeration<NetworkInterface>? = NetworkInterface.getNetworkInterfaces()
             if (enumeration != null) {
                 for (iface in Collections.list(enumeration)) {
-                    val isUp = try { iface.isUp } catch (_: Exception) { true }
+                    val isUp = try { iface.isUp } catch (_: Exception) { false }
                     val isLoopback = try { iface.isLoopback } catch (_: Exception) { false }
-                    val addrs = Collections.list(iface.inetAddresses)
+                    val ifAddrs = try { iface.interfaceAddresses } catch (_: Exception) { emptyList() }
+                    val addrs = if (ifAddrs.isNotEmpty()) {
+                        ifAddrs.mapNotNull { it.address }
+                    } else {
+                        try { Collections.list(iface.inetAddresses) } catch (_: Exception) { emptyList() }
+                    }
+                    val broadcasts = ifAddrs.mapNotNull { it.broadcast }
                     result.add(
                         DiscoveredInterface(
                             name = iface.name,
                             isUp = isUp,
                             isLoopback = isLoopback,
-                            addresses = addrs
+                            addresses = addrs,
+                            broadcastAddresses = broadcasts
                         )
                     )
                 }
@@ -161,17 +241,42 @@ object NetworkInterfaceHelper {
     }
 
     /**
-     * Gets the best active network address info on the device.
+     * Gets the best active Wi-Fi or Hotspot network address info on the device,
+     * or `null` if no usable LAN connection is active.
      */
     fun getActiveNetworkInfo(): NetworkAddressInfo? {
         return findBestHostAddress(collectSystemInterfaces())
     }
 
     /**
-     * Resolves the best local IPv4 address string to bind or advertise,
-     * falling back to [DEFAULT_LOOPBACK_IP] if no external interface is found.
+     * Resolves the best active local LAN IPv4 address to bind or advertise,
+     * or `null` when Wi-Fi and Hotspot are disconnected.
      */
-    fun resolveBestHostAddress(): String {
-        return getActiveNetworkInfo()?.ipAddress ?: DEFAULT_LOOPBACK_IP
+    fun resolveBestHostAddress(): String? {
+        return getActiveNetworkInfo()?.ipAddress
+    }
+
+    /**
+     * Convenience alias for [resolveBestHostAddress].
+     */
+    fun getActiveLanIpv4(): String? = resolveBestHostAddress()
+
+    /**
+     * Returns true when a usable Wi-Fi, Hotspot, or Ethernet LAN IPv4 address is active.
+     */
+    fun isLanAvailable(): Boolean = getActiveNetworkInfo() != null
+
+    /**
+     * Returns active subnet broadcast addresses for UDP LAN discovery, including
+     * [LIMITED_BROADCAST_ADDRESS] (`255.255.255.255`) as fallback.
+     */
+    fun getBroadcastAddresses(): List<InetAddress> {
+        return findBroadcastAddresses(collectSystemInterfaces()).mapNotNull { ip ->
+            try {
+                InetAddress.getByName(ip)
+            } catch (_: Exception) {
+                null
+            }
+        }
     }
 }

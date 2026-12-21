@@ -1,7 +1,6 @@
 package com.roombeat.app.session
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -9,6 +8,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QrMatrixGeneratorTest {
+
+    @Test
+    fun testCreateHostPayloadValidatesNetworkAddress() {
+        val valid = QrMatrixGenerator.createHostPayload(
+            pin = "849201",
+            port = 8080,
+            sessionId = "room-abc",
+            host = "192.168.1.42"
+        )
+        assertNotNull(valid)
+        assertEquals("849201", valid?.code)
+        assertEquals("192.168.1.42", valid?.host)
+        assertEquals(8080, valid?.port)
+        assertEquals("room-abc", valid?.session)
+
+        // Must reject loopback, unspecified, blank, or null hosts
+        assertNull(QrMatrixGenerator.createHostPayload("849201", 8080, "room-abc", host = null))
+        assertNull(QrMatrixGenerator.createHostPayload("849201", 8080, "room-abc", host = ""))
+        assertNull(QrMatrixGenerator.createHostPayload("849201", 8080, "room-abc", host = "127.0.0.1"))
+        assertNull(QrMatrixGenerator.createHostPayload("849201", 8080, "room-abc", host = "0.0.0.0"))
+        assertNull(QrMatrixGenerator.createHostPayload("12345", 8080, "room-abc", host = "192.168.1.42"))
+        assertNull(QrMatrixGenerator.createHostPayload("849201", 0, "room-abc", host = "192.168.1.42"))
+        assertNull(QrMatrixGenerator.createHostPayload("849201", 8080, "   ", host = "192.168.1.42"))
+    }
 
     @Test
     fun testPayloadSerializationRoundtrip() {
@@ -32,17 +55,75 @@ class QrMatrixGeneratorTest {
     }
 
     @Test
+    fun testParseSessionPayloadResultReturnsTypedErrors() {
+        assertEquals(
+            QrParseError.EMPTY,
+            (QrMatrixGenerator.parseSessionPayloadResult("") as QrParseResult.Error).error
+        )
+        assertEquals(
+            QrParseError.EMPTY,
+            (QrMatrixGenerator.parseSessionPayloadResult(null) as QrParseResult.Error).error
+        )
+        assertEquals(
+            QrParseError.MALFORMED,
+            (QrMatrixGenerator.parseSessionPayloadResult("{bad json") as QrParseResult.Error).error
+        )
+        assertEquals(
+            QrParseError.INVALID_PIN,
+            (QrMatrixGenerator.parseSessionPayloadResult(
+                """{"code":"123","host":"192.168.1.5","port":8080,"session":"s1"}"""
+            ) as QrParseResult.Error).error
+        )
+        assertEquals(
+            QrParseError.INVALID_HOST,
+            (QrMatrixGenerator.parseSessionPayloadResult(
+                """{"code":"123456","host":"","port":8080,"session":"s1"}"""
+            ) as QrParseResult.Error).error
+        )
+        assertEquals(
+            QrParseError.LOOPBACK_HOST,
+            (QrMatrixGenerator.parseSessionPayloadResult(
+                """{"code":"123456","host":"127.0.0.1","port":8080,"session":"s1"}"""
+            ) as QrParseResult.Error).error
+        )
+        assertEquals(
+            QrParseError.LOOPBACK_HOST,
+            (QrMatrixGenerator.parseSessionPayloadResult(
+                """{"code":"123456","host":"0.0.0.0","port":8080,"session":"s1"}"""
+            ) as QrParseResult.Error).error
+        )
+        assertEquals(
+            QrParseError.INVALID_PORT,
+            (QrMatrixGenerator.parseSessionPayloadResult(
+                """{"code":"123456","host":"192.168.1.5","port":70000,"session":"s1"}"""
+            ) as QrParseResult.Error).error
+        )
+        assertEquals(
+            QrParseError.MISSING_SESSION,
+            (QrMatrixGenerator.parseSessionPayloadResult(
+                """{"code":"123456","host":"192.168.1.5","port":8080,"session":""}"""
+            ) as QrParseResult.Error).error
+        )
+
+        val ok = QrMatrixGenerator.parseSessionPayloadResult(
+            """{"code":"654321","host":"10.0.0.4","port":8088,"session":"s2"}"""
+        )
+        assertTrue(ok is QrParseResult.Success)
+        assertEquals("10.0.0.4", (ok as QrParseResult.Success).payload.host)
+    }
+
+    @Test
     fun testParseSessionPayloadValidationSafeguards() {
-        // Null / blank
         assertNull(QrMatrixGenerator.parseSessionPayload(null))
         assertNull(QrMatrixGenerator.parseSessionPayload(""))
         assertNull(QrMatrixGenerator.parseSessionPayload("   "))
-
-        // Malformed JSON
         assertNull(QrMatrixGenerator.parseSessionPayload("{not valid json}"))
         assertNull(QrMatrixGenerator.parseSessionPayload("42"))
-
-        // Invalid PIN code (<6 digits or non-digits)
+        assertNull(
+            QrMatrixGenerator.parseSessionPayload(
+                """{"code":"123456","host":"127.0.0.1","port":8080,"session":"s1"}"""
+            )
+        )
         assertNull(
             QrMatrixGenerator.parseSessionPayload(
                 """{"code":"123","host":"192.168.1.5","port":8080,"session":"s1"}"""
@@ -53,15 +134,11 @@ class QrMatrixGeneratorTest {
                 """{"code":"12345a","host":"192.168.1.5","port":8080,"session":"s1"}"""
             )
         )
-
-        // Invalid blank host
         assertNull(
             QrMatrixGenerator.parseSessionPayload(
                 """{"code":"123456","host":"","port":8080,"session":"s1"}"""
             )
         )
-
-        // Invalid port bounds (0 or >65535)
         assertNull(
             QrMatrixGenerator.parseSessionPayload(
                 """{"code":"123456","host":"192.168.1.5","port":0,"session":"s1"}"""
@@ -72,22 +149,17 @@ class QrMatrixGeneratorTest {
                 """{"code":"123456","host":"192.168.1.5","port":70000,"session":"s1"}"""
             )
         )
-
-        // Blank session id
         assertNull(
             QrMatrixGenerator.parseSessionPayload(
                 """{"code":"123456","host":"192.168.1.5","port":8080,"session":""}"""
             )
         )
-
-        // Missing required field
         assertNull(
             QrMatrixGenerator.parseSessionPayload(
                 """{"code":"123456","host":"192.168.1.5","port":8080}"""
             )
         )
 
-        // Forward compatibility: unknown extra fields safely ignored
         val withExtra = """{"code":"654321","host":"10.0.0.4","port":8088,"session":"s2","extra_field":"ignored_data"}"""
         val parsedWithExtra = QrMatrixGenerator.parseSessionPayload(withExtra)
         assertNotNull(parsedWithExtra)
@@ -112,7 +184,6 @@ class QrMatrixGeneratorTest {
         assertEquals(256, matrix.width)
         assertEquals(256, matrix.height)
 
-        // Verify there is a mix of dark and light modules
         var trueCount = 0
         var falseCount = 0
         for (y in 0 until matrix.height) {

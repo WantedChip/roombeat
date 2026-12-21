@@ -4,7 +4,7 @@ import java.security.SecureRandom
 import java.util.Locale
 
 /**
- * Cryptographically unpredictable 6-digit numeric PIN generator adhering to Roadmap §8.
+ * Cryptographically unpredictable 6-digit numeric room PIN generator.
  *
  * Provides:
  * - Unpredictable 6-digit PIN generation in range [000000..999999] using [SecureRandom].

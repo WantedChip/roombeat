@@ -2,6 +2,9 @@ package com.roombeat.app.network.discovery
 
 import android.content.Context
 import android.util.Log
+import com.roombeat.app.network.NetworkInterfaceHelper
+import com.roombeat.app.system.DefaultLockFactory
+import com.roombeat.app.system.LockHandle
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,11 +32,13 @@ enum class ClientDiscoveryState {
  */
 class NsdClientDiscovery(
     context: Context? = null,
-    nsdWrapper: NsdManagerWrapper? = null
+    nsdWrapper: NsdManagerWrapper? = null,
+    lockHandle: LockHandle? = null
 ) : AutoCloseable {
 
     companion object {
         private const val TAG = "NsdClientDiscovery"
+        const val MULTICAST_LOCK_TAG = "RoomBeat:NsdDiscovery"
 
         /**
          * mDNS service type to scan for.
@@ -43,6 +48,16 @@ class NsdClientDiscovery(
 
     private val lock = Any()
     private val wrapper: NsdManagerWrapper? = nsdWrapper ?: context?.let { AndroidNsdManagerWrapper(it) }
+    private val multicastLock: LockHandle? = lockHandle ?: context?.let {
+        try {
+            DefaultLockFactory(it).createMulticastLock(MULTICAST_LOCK_TAG)?.apply {
+                setReferenceCounted(false)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to create MulticastLock for NSD discovery: ${e.message}")
+            null
+        }
+    }
 
     private val _state = MutableStateFlow(ClientDiscoveryState.IDLE)
 
@@ -152,6 +167,8 @@ class NsdClientDiscovery(
         lastError = null
         lastErrorCode = null
 
+        acquireMulticastLock()
+
         val success = try {
             nsd.discoverServices(SERVICE_TYPE, discoveryCallback)
         } catch (e: Exception) {
@@ -162,6 +179,7 @@ class NsdClientDiscovery(
         if (success) {
             _state.value = ClientDiscoveryState.DISCOVERING
         } else {
+            releaseMulticastLock()
             _state.value = ClientDiscoveryState.FAILED
             lastError = "Failed to initiate mDNS discovery"
         }
@@ -177,11 +195,13 @@ class NsdClientDiscovery(
      */
     fun stopDiscovery(): Boolean = synchronized(lock) {
         if (_state.value != ClientDiscoveryState.DISCOVERING) {
+            releaseMulticastLock()
             _state.value = ClientDiscoveryState.STOPPED
             return true
         }
 
         val nsd = wrapper ?: run {
+            releaseMulticastLock()
             _state.value = ClientDiscoveryState.STOPPED
             return true
         }
@@ -191,10 +211,36 @@ class NsdClientDiscovery(
         } catch (e: Exception) {
             Log.e(TAG, "Exception stopping discovery: ${e.message}", e)
             false
+        } finally {
+            releaseMulticastLock()
         }
 
         _state.value = ClientDiscoveryState.STOPPED
         return success
+    }
+
+    private fun acquireMulticastLock() {
+        try {
+            multicastLock?.let { handle ->
+                if (!handle.isHeld) {
+                    handle.acquire()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to acquire MulticastLock: ${e.message}")
+        }
+    }
+
+    private fun releaseMulticastLock() {
+        try {
+            multicastLock?.let { handle ->
+                if (handle.isHeld) {
+                    handle.release()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to release MulticastLock: ${e.message}")
+        }
     }
 
     /**
@@ -230,12 +276,19 @@ class NsdClientDiscovery(
     }
 
     private fun addOrUpdateRoom(service: NsdServiceRecord) {
+        val hostAddress = service.hostAddress.orEmpty()
+        if (NetworkInterfaceHelper.isLoopbackOrAnyLocal(hostAddress) || service.port !in 1..65535) {
+            Log.w(TAG, "Ignoring invalid or loopback mDNS room ${service.serviceName} ($hostAddress:${service.port})")
+            return
+        }
+
         val sessionId = service.attributes[NsdHostService.ATTRIBUTE_SESSION_ID]
             ?.ifBlank { null }
             ?: service.serviceName
 
         val hostModel = service.attributes[NsdHostService.ATTRIBUTE_HOST_MODEL].orEmpty()
-        val hostAddress = service.hostAddress.orEmpty()
+        val pin = service.attributes[NsdHostService.ATTRIBUTE_PIN].orEmpty()
+        val peerCount = service.attributes[NsdHostService.ATTRIBUTE_PEER_COUNT]?.toIntOrNull() ?: 0
         val port = service.port
 
         val room = DiscoveredRoom(
@@ -245,7 +298,10 @@ class NsdClientDiscovery(
             port = port,
             hostDeviceModel = hostModel,
             attributes = service.attributes,
-            discoveredAtMs = System.currentTimeMillis()
+            discoveredAtMs = System.currentTimeMillis(),
+            roomPin = pin,
+            peerCount = peerCount,
+            discoverySource = DiscoveredRoom.SOURCE_MDNS
         )
 
         activeRooms[service.serviceName] = room

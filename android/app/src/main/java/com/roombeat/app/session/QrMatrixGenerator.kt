@@ -6,6 +6,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.common.BitMatrix
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.roombeat.app.network.NetworkInterfaceHelper
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -14,8 +15,8 @@ import kotlinx.serialization.json.Json
 /**
  * Encapsulated session coordinates embedded within the QR code payload.
  *
- * Conforms to Roadmap §8 / Sub-phase v0.2.3:
- * `{ "code": "...", "host": "192.168.1.5", "port": 8080, "session": "..." }`
+ * Example JSON:
+ * `{ "code": "849201", "host": "192.168.1.5", "port": 8080, "session": "room-123" }`
  */
 @Serializable
 data class QrSessionPayload(
@@ -26,12 +27,34 @@ data class QrSessionPayload(
 )
 
 /**
+ * Typed error reasons produced when validating or parsing a scanned room QR payload.
+ */
+enum class QrParseError {
+    EMPTY,
+    MALFORMED,
+    INVALID_PIN,
+    INVALID_HOST,
+    LOOPBACK_HOST,
+    INVALID_PORT,
+    MISSING_SESSION
+}
+
+/**
+ * Structured result from [QrMatrixGenerator.parseSessionPayloadResult].
+ */
+sealed class QrParseResult {
+    data class Success(val payload: QrSessionPayload) : QrParseResult()
+    data class Error(val error: QrParseError, val message: String) : QrParseResult()
+}
+
+/**
  * QR Code encoder and payload serializer for RoomBeat local network sessions.
  *
  * Provides:
+ * - Safe host payload creation guaranteeing a real non-loopback LAN IPv4 address.
  * - High-contrast black-and-white [Bitmap] generation for Compose Image rendering.
  * - Pure 2D boolean array [Array<BooleanArray>] generation for JVM unit testing and Canvas rendering.
- * - Fail-safe JSON payload serialization and deserialization.
+ * - Fail-safe JSON payload serialization and structured parsing with typed errors.
  */
 object QrMatrixGenerator {
 
@@ -42,6 +65,29 @@ object QrMatrixGenerator {
     }
 
     /**
+     * Builds a valid [QrSessionPayload] for a host session using a real LAN IPv4 address.
+     * Returns `null` if the device has no active Wi-Fi/Hotspot IP, if the host is loopback,
+     * or if the PIN / port / session ID is invalid.
+     */
+    fun createHostPayload(
+        pin: String,
+        port: Int,
+        sessionId: String,
+        host: String? = NetworkInterfaceHelper.resolveBestHostAddress()
+    ): QrSessionPayload? {
+        if (!PinGenerator.isValidPin(pin)) return null
+        if (host.isNullOrBlank() || NetworkInterfaceHelper.isLoopbackOrAnyLocal(host)) return null
+        if (port !in 1..65535) return null
+        if (sessionId.isBlank()) return null
+        return QrSessionPayload(
+            code = pin,
+            host = host.trim(),
+            port = port,
+            session = sessionId.trim()
+        )
+    }
+
+    /**
      * Serializes a [QrSessionPayload] into a compact JSON string.
      */
     fun encodeSessionPayload(payload: QrSessionPayload): String {
@@ -49,26 +95,61 @@ object QrMatrixGenerator {
     }
 
     /**
+     * Parses a scanned QR string into a structured [QrParseResult] with clear typed errors.
+     * Strictly rejects blank, loopback (`127.x.x.x`), or unspecified (`0.0.0.0`) hosts.
+     */
+    fun parseSessionPayloadResult(rawJson: String?): QrParseResult {
+        if (rawJson.isNullOrBlank()) {
+            return QrParseResult.Error(QrParseError.EMPTY, "QR code is empty.")
+        }
+        val payload = try {
+            json.decodeFromString<QrSessionPayload>(rawJson.trim())
+        } catch (_: Throwable) {
+            return QrParseResult.Error(
+                QrParseError.MALFORMED,
+                "This QR code is not a valid RoomBeat room invite."
+            )
+        }
+
+        if (!PinGenerator.isValidPin(payload.code)) {
+            return QrParseResult.Error(
+                QrParseError.INVALID_PIN,
+                "Room code in QR invite is invalid."
+            )
+        }
+        if (payload.host.isBlank()) {
+            return QrParseResult.Error(
+                QrParseError.INVALID_HOST,
+                "QR invite is missing the host network address."
+            )
+        }
+        if (NetworkInterfaceHelper.isLoopbackOrAnyLocal(payload.host)) {
+            return QrParseResult.Error(
+                QrParseError.LOOPBACK_HOST,
+                "Host is not connected to a shared Wi-Fi or hotspot network."
+            )
+        }
+        if (payload.port !in 1..65535) {
+            return QrParseResult.Error(
+                QrParseError.INVALID_PORT,
+                "Room port in QR invite is invalid."
+            )
+        }
+        if (payload.session.isBlank()) {
+            return QrParseResult.Error(
+                QrParseError.MISSING_SESSION,
+                "QR invite is missing session details."
+            )
+        }
+        return QrParseResult.Success(payload.copy(host = payload.host.trim()))
+    }
+
+    /**
      * Safely deserializes a JSON string into a [QrSessionPayload].
-     * Returns null if the JSON is malformed, missing fields, or invalid.
+     * Returns null if the JSON is malformed, missing fields, invalid, or contains a loopback host.
      */
     fun parseSessionPayload(rawJson: String?): QrSessionPayload? {
-        if (rawJson.isNullOrBlank()) return null
-        return try {
-            val payload = json.decodeFromString<QrSessionPayload>(rawJson)
-            // Validate essential fields
-            if (PinGenerator.isValidPin(payload.code) &&
-                payload.host.isNotBlank() &&
-                payload.port in 1..65535 &&
-                payload.session.isNotBlank()
-            ) {
-                payload
-            } else {
-                null
-            }
-        } catch (_: Throwable) {
-            null
-        }
+        return (parseSessionPayloadResult(rawJson) as? QrParseResult.Success)?.payload
     }
 
     /**

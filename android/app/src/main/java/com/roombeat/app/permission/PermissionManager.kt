@@ -9,21 +9,27 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 
 /**
- * Multi-API permission handler and compatibility manager across Android API 30 to 37.
+ * Runtime permission helper and compatibility manager across Android 11 through newer releases.
  *
  * Special handling:
- * - API 37: [PERMISSION_ACCESS_LOCAL_NETWORK] required for local network sockets and mDNS.
- * - API 33+: [Manifest.permission.POST_NOTIFICATIONS] required for foreground service notification.
- * - API 33+: [Manifest.permission.READ_MEDIA_AUDIO] replaces broad external storage permissions.
- * - API 30+: [Manifest.permission.RECORD_AUDIO] required for internal audio playback capture.
+ * - API 37+: [PERMISSION_ACCESS_LOCAL_NETWORK] for local network sockets and room discovery.
+ * - API 33+: [PERMISSION_NEARBY_WIFI_DEVICES] for nearby Wi-Fi room discovery.
+ * - API 33+: [Manifest.permission.POST_NOTIFICATIONS] for foreground service controls.
+ * - API 33+: [Manifest.permission.READ_MEDIA_AUDIO] for browsing local music files.
+ * - API 30+: [Manifest.permission.RECORD_AUDIO] for capturing audio from other apps.
+ * - Camera permission for scanning room QR codes.
  */
 object PermissionManager {
 
     /**
-     * Android 17 (API 37) forward-compatibility permission for raw local network sockets
-     * and mDNS multicast discovery.
+     * Local network access permission used on Android 17 (API 37) and above.
      */
     const val PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+
+    /**
+     * Nearby Wi-Fi devices permission introduced on Android 13 (API 33).
+     */
+    const val PERMISSION_NEARBY_WIFI_DEVICES = "android.permission.NEARBY_WIFI_DEVICES"
 
     /**
      * Android 13+ (API 33) notification permission.
@@ -36,17 +42,27 @@ object PermissionManager {
     const val PERMISSION_READ_MEDIA_AUDIO = Manifest.permission.READ_MEDIA_AUDIO
 
     /**
+     * Legacy external storage permission for Android 11–12 (API 30–32).
+     */
+    const val PERMISSION_READ_EXTERNAL_STORAGE = Manifest.permission.READ_EXTERNAL_STORAGE
+
+    /**
      * Core audio recording/capture permission.
      */
     const val PERMISSION_RECORD_AUDIO = Manifest.permission.RECORD_AUDIO
 
     /**
-     * Target API constant for Android 17 Local Network permission enforcement.
+     * Camera permission for scanning room QR codes.
+     */
+    const val PERMISSION_CAMERA = Manifest.permission.CAMERA
+
+    /**
+     * API level where local network access becomes a runtime permission.
      */
     const val API_LOCAL_NETWORK_RESTRICTION = 37
 
     /**
-     * Permission checker delegate allowing unit test isolation across different JDK runtimes.
+     * Permission checker delegate allowing unit test isolation across JVM runtimes.
      */
     internal var permissionChecker: (Context, String) -> Boolean = { context, permission ->
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
@@ -54,12 +70,6 @@ object PermissionManager {
 
     /**
      * Checks if [permission] is granted in the current [context].
-     *
-     * For conditional permissions:
-     * - [PERMISSION_ACCESS_LOCAL_NETWORK]: on devices below API 37 ([sdkInt] < 37),
-     *   local network access is not gated by runtime permission, returning true by default.
-     * - [PERMISSION_POST_NOTIFICATIONS]: on devices below API 33 ([sdkInt] < 33),
-     *   notifications do not require runtime permission, returning true by default.
      */
     fun hasPermission(
         context: Context,
@@ -70,6 +80,9 @@ object PermissionManager {
             return true
         }
         if (permission == PERMISSION_POST_NOTIFICATIONS && sdkInt < Build.VERSION_CODES.TIRAMISU) {
+            return true
+        }
+        if (permission == PERMISSION_NEARBY_WIFI_DEVICES && sdkInt < Build.VERSION_CODES.TIRAMISU) {
             return true
         }
         return permissionChecker(context, permission)
@@ -86,7 +99,7 @@ object PermissionManager {
 
     /**
      * Checks if local network access permission is granted.
-     * On API < 37, local network access is not gated by runtime permission and returns true.
+     * On API < 37, local network access is permitted without a runtime prompt.
      */
     fun hasLocalNetworkPermission(
         context: Context,
@@ -94,9 +107,18 @@ object PermissionManager {
     ): Boolean = hasPermission(context, PERMISSION_ACCESS_LOCAL_NETWORK, sdkInt)
 
     /**
+     * Checks if nearby Wi-Fi devices permission is granted for room discovery.
+     * On API < 33, returns true automatically.
+     */
+    fun hasNearbyWifiDevicesPermission(
+        context: Context,
+        sdkInt: Int = Build.VERSION.SDK_INT
+    ): Boolean = hasPermission(context, PERMISSION_NEARBY_WIFI_DEVICES, sdkInt)
+
+    /**
      * Checks if audio storage permission is granted.
      * On API 33+, checks [Manifest.permission.READ_MEDIA_AUDIO].
-     * On API 30–32, returns true as SAF is used or broad storage is not enforced here.
+     * On API 30–32, returns true as the system file picker is used.
      */
     fun hasAudioStoragePermission(
         context: Context,
@@ -116,7 +138,13 @@ object PermissionManager {
         hasPermission(context, PERMISSION_RECORD_AUDIO)
 
     /**
-     * Returns the list of runtime permissions that MUST be requested during onboarding
+     * Checks if camera permission ([Manifest.permission.CAMERA]) is granted for QR scanning.
+     */
+    fun hasCameraPermission(context: Context): Boolean =
+        hasPermission(context, PERMISSION_CAMERA)
+
+    /**
+     * Returns the list of runtime permissions requested during onboarding
      * depending on the OS version [sdkInt].
      */
     fun getRequiredOnboardingPermissions(sdkInt: Int = Build.VERSION.SDK_INT): List<String> {
@@ -126,6 +154,20 @@ object PermissionManager {
         }
         if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
             permissions.add(PERMISSION_POST_NOTIFICATIONS)
+        }
+        return permissions
+    }
+
+    /**
+     * Returns the runtime permissions recommended for local Wi-Fi room discovery.
+     */
+    fun getRequiredDiscoveryPermissions(sdkInt: Int = Build.VERSION.SDK_INT): List<String> {
+        val permissions = mutableListOf<String>()
+        if (sdkInt >= API_LOCAL_NETWORK_RESTRICTION) {
+            permissions.add(PERMISSION_ACCESS_LOCAL_NETWORK)
+        }
+        if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+            permissions.add(PERMISSION_NEARBY_WIFI_DEVICES)
         }
         return permissions
     }
@@ -143,7 +185,7 @@ object PermissionManager {
     }
 
     /**
-     * Filters a list of [permissions] down to only those that are currently missing / ungranted.
+     * Filters a list of [permissions] down to only those that are currently missing.
      */
     fun getMissingPermissions(
         context: Context,
@@ -154,29 +196,31 @@ object PermissionManager {
     }
 
     /**
-     * Determines whether an educational rationale should be shown to the user
-     * for a given permission.
+     * Determines whether an explanation should be shown to the user for a given permission.
      */
     fun shouldShowRationale(activity: Activity, permission: String): Boolean {
         return ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
     }
 
     /**
-     * Provides an explicit user-facing rationale string conforming to RoomBeat's
-     * Tactile Acoustic Industrial design principles and interaction flows.
+     * Provides a clear user-facing explanation for each permission.
      */
     fun getRationale(permission: String): String {
         return when (permission) {
             PERMISSION_ACCESS_LOCAL_NETWORK ->
-                "RoomBeat requires local network access to discover peer devices via mDNS and broadcast multicast audio across your local network."
+                "RoomBeat needs local network access to find nearby rooms and keep speakers in sync over your Wi-Fi."
+            PERMISSION_NEARBY_WIFI_DEVICES ->
+                "RoomBeat uses nearby Wi-Fi devices access to automatically discover rooms on your network."
             PERMISSION_POST_NOTIFICATIONS ->
-                "RoomBeat requires notification permissions to maintain continuous background audio capture and display streaming transport controls."
-            PERMISSION_READ_MEDIA_AUDIO ->
-                "RoomBeat requires audio storage access to browse and stream your local music files."
+                "RoomBeat needs notification permission to keep playback running in the background and show quick controls."
+            PERMISSION_READ_MEDIA_AUDIO, PERMISSION_READ_EXTERNAL_STORAGE ->
+                "RoomBeat needs audio access so you can choose and play music files stored on your phone."
             PERMISSION_RECORD_AUDIO ->
-                "RoomBeat requires audio recording permission to capture internal playback for synchronized streaming."
+                "RoomBeat needs audio recording permission to share music playing from other apps."
+            PERMISSION_CAMERA ->
+                "RoomBeat uses your camera to scan room QR codes for instant joining."
             else ->
-                "RoomBeat requires this permission to operate synchronized audio features."
+                "RoomBeat needs this permission to connect and play music across nearby speakers."
         }
     }
 }
