@@ -6,6 +6,7 @@ We take the security of RoomBeat and our users' privacy very seriously. Because 
 
 | Version | Supported          |
 | ------- | ------------------ |
+| 1.1.x   | :white_check_mark: |
 | 1.0.x   | :white_check_mark: |
 | < 1.0   | :x:                |
 

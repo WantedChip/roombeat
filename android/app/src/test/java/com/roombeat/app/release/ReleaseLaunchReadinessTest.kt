@@ -14,7 +14,7 @@ import java.io.File
  * 2. Offline in-app open source licenses document exists in assets with accurate MIT,
  *    Google Oboe (Apache 2.0), Xiph Opus (BSD), and Spotify SDK attributions.
  * 3. Web privacy policy page (site/src/pages/privacy.astro) exists with complete legal disclosures.
- * 4. Application Gradle release configuration declares production versionName "1.0.0",
+ * 4. Application Gradle release configuration declares production versionName "1.1.0",
  *    minSdk 30, and compileSdk 35.
  * 5. Root repository LICENSE file is present with the MIT License and copyright notice.
  */
