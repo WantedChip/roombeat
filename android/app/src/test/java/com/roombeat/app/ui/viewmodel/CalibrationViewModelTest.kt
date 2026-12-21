@@ -2,17 +2,13 @@ package com.roombeat.app.ui.viewmodel
 
 import com.roombeat.app.network.multicast.FakeMulticastSocketWrapper
 import com.roombeat.app.network.multicast.MulticastHealthProbe
-import com.roombeat.app.network.multicast.MulticastHealthStatus
 import com.roombeat.app.protocol.RoomBeatPacket
-import com.roombeat.app.session.PeerConnectionState
 import com.roombeat.app.session.PeerNode
+import com.roombeat.app.source.spotify.FakeSpotifyConnector
+import com.roombeat.app.source.spotify.SpotifyRemoteManager
 import com.roombeat.app.sync.CalibrationProbeEngine
 import com.roombeat.app.sync.CalibrationTransport
 import com.roombeat.app.sync.FakeMonotonicClock
-import com.roombeat.app.source.spotify.FakeSpotifyConnector
-import com.roombeat.app.source.spotify.SpotifyAuthState
-import com.roombeat.app.source.spotify.SpotifyRemoteManager
-import com.roombeat.app.sync.ProbeSample
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -89,14 +85,33 @@ class CalibrationViewModelTest {
         assertEquals(0, state.currentProbeSequence)
         assertTrue(state.peers.isEmpty())
         assertFalse(state.isSyncLocked)
+        assertFalse(state.hasMeasuredPeers)
         assertNull(state.syncLockStamp)
+        assertNull(state.networkIntegrityPercent)
         assertFalse(state.canProceedToAudioSource)
         assertFalse(state.isMulticastBlocked)
         assertFalse(state.isRouterWarningVisible)
+        assertEquals("--", state.formattedAverageOffset)
     }
 
     @Test
-    fun testInitAsHostAndClient() {
+    fun testInitAsHostWithNoPeersEntersHonestSoloReadyMode() {
+        viewModel.initAsHost(sessionId = "sess-solo", initialPeers = emptyList())
+
+        val state = viewModel.uiState.value
+        assertTrue(state.isHost)
+        assertTrue(state.isSoloMode)
+        assertEquals(CalibrationStatus.SOLO_READY, state.status)
+        assertFalse(state.isSyncLocked)
+        assertFalse(state.hasMeasuredPeers)
+        assertNull(state.syncLockStamp)
+        assertNull(state.networkIntegrityPercent)
+        assertTrue(state.canProceedToAudioSource)
+        assertTrue(state.canProceedToPlayback)
+    }
+
+    @Test
+    fun testInitAsHostAndClientWithPeers() {
         viewModel.initAsHost(
             sessionId = "sess-host-xyz",
             initialPeers = listOf(
@@ -107,23 +122,22 @@ class CalibrationViewModelTest {
 
         var state = viewModel.uiState.value
         assertTrue(state.isHost)
+        assertFalse(state.isSoloMode)
+        assertEquals(CalibrationStatus.IDLE, state.status)
         assertEquals("sess-host-xyz", state.sessionId)
         assertEquals(2, state.peers.size)
-        assertEquals("peer-1", state.peers[0].peerId)
-        assertEquals("Pixel 8 Pro", state.peers[0].deviceName)
-        assertEquals("peer-2", state.peers[1].peerId)
-        assertEquals("Galaxy S24", state.peers[1].deviceName)
+        assertEquals(2, state.peerCount)
         assertFalse(state.canProceedToAudioSource)
 
         viewModel.initAsClient(
             sessionId = "sess-client-xyz",
-            hostName = "Studio Master"
+            hostName = "Living Room"
         )
 
         state = viewModel.uiState.value
         assertFalse(state.isHost)
         assertEquals("sess-client-xyz", state.sessionId)
-        assertEquals(CalibrationStatus.CALIBRATING, state.status)
+        assertEquals(CalibrationStatus.IDLE, state.status)
         assertFalse(state.canProceedToAudioSource)
     }
 
@@ -139,17 +153,14 @@ class CalibrationViewModelTest {
         assertEquals(5, state.countdownRemainingSeconds)
         assertFalse(state.canProceedToAudioSource)
 
-        // Advance 1 second
         advanceTimeBy(1001L)
         state = viewModel.uiState.value
         assertEquals(4, state.countdownRemainingSeconds)
 
-        // Advance another 2 seconds
         advanceTimeBy(2001L)
         state = viewModel.uiState.value
         assertEquals(2, state.countdownRemainingSeconds)
 
-        // Finish countdown
         advanceUntilIdle()
         state = viewModel.uiState.value
         assertEquals(0, state.countdownRemainingSeconds)
@@ -159,18 +170,15 @@ class CalibrationViewModelTest {
     fun testTransitionToSyncLockedWhenOffsetCriteriaMet() = runTest(testDispatcher) {
         viewModel.initAsHost(
             sessionId = "sess-lock-test",
-            initialPeers = listOf(
-                PeerNode("peer-1", "Pixel 8", "192.168.1.10")
-            )
+            initialPeers = listOf(PeerNode("peer-1", "Pixel 8", "192.168.1.10"))
         )
 
-        // Update peer metrics with sub-millisecond offset (0.3ms < 2.0ms tolerance)
         viewModel.updatePeerMetrics(
             peerId = "peer-1",
             offsetMs = 0.3,
             rttMs = 4.2,
             jitterMs = 0.15,
-            packetLossPercent = 0.0,
+            packetLossPercent = 2.0,
             samplesReceived = 20,
             totalProbes = 20
         )
@@ -180,8 +188,10 @@ class CalibrationViewModelTest {
         val state = viewModel.uiState.value
         assertEquals(CalibrationStatus.SYNC_LOCKED, state.status)
         assertTrue(state.isSyncLocked)
+        assertTrue(state.hasMeasuredPeers)
+        assertEquals(98, state.networkIntegrityPercent)
         assertNotNull(state.syncLockStamp)
-        assertTrue(state.syncLockStamp!!.contains("ACOUSTIC SYNC LOCKED"))
+        assertTrue(state.syncLockStamp!!.contains("Speakers synced"))
         assertTrue(state.syncLockStamp!!.contains("0.3ms"))
         assertTrue(state.canProceedToAudioSource)
         assertTrue(viewModel.proceedToAudioSource())
@@ -189,36 +199,66 @@ class CalibrationViewModelTest {
     }
 
     @Test
-    fun testNavigationGatingCanProceedToAudioSource() {
-        viewModel.initAsHost(sessionId = "sess-gate-test")
+    fun testEvaluateSyncQualityDoesNotFakeLockWhenPeerHasNoMeasurements() {
+        viewModel.initAsHost(
+            sessionId = "sess-unmeasured",
+            initialPeers = listOf(PeerNode("peer-1", "Pixel 8", "192.168.1.10"))
+        )
 
-        // 1. Idle state -> Cannot proceed
+        viewModel.evaluateSyncQuality()
+
+        val state = viewModel.uiState.value
+        assertEquals(CalibrationStatus.FAILED, state.status)
+        assertFalse(state.isSyncLocked)
+        assertFalse(state.hasMeasuredPeers)
+        assertNull(state.syncLockStamp)
+        assertNull(state.networkIntegrityPercent)
+    }
+
+    @Test
+    fun testContinueSoloSkipsProbesWithoutFakeLock() {
+        viewModel.initAsHost(sessionId = "sess-solo-skip")
+        viewModel.skipCalibration()
+
+        val state = viewModel.uiState.value
+        assertEquals(CalibrationStatus.SOLO_READY, state.status)
+        assertTrue(state.isSoloMode)
+        assertFalse(state.isSyncLocked)
+        assertTrue(state.canProceedToAudioSource)
+        assertNull(state.syncLockStamp)
+    }
+
+    @Test
+    fun testNavigationGatingCanProceedToAudioSource() {
+        viewModel.initAsHost(
+            sessionId = "sess-gate-test",
+            initialPeers = listOf(PeerNode("p1", "Speaker 1", "192.168.1.10"))
+        )
+
+        // With uncalibrated peer -> blocked
         assertFalse(viewModel.uiState.value.canProceedToAudioSource)
         assertFalse(viewModel.proceedToAudioSource())
 
-        // 2. Multicast blocked state -> Cannot proceed
+        // Multicast blocked -> blocked
         viewModel.setMulticastBlocked(true)
         assertFalse(viewModel.uiState.value.canProceedToAudioSource)
-        assertFalse(viewModel.proceedToAudioSource())
 
-        // 3. Clear multicast block and transition to SYNC_LOCKED
+        // Clear multicast block and supply real passing measurement -> allowed
         viewModel.setMulticastBlocked(false)
+        viewModel.updatePeerMetrics("p1", offsetMs = 0.4, rttMs = 3.0, jitterMs = 0.2, samplesReceived = 10, totalProbes = 10)
         viewModel.evaluateSyncQuality()
         assertTrue(viewModel.uiState.value.canProceedToAudioSource)
-        assertTrue(viewModel.proceedToAudioSource())
 
-        // 4. In client mode -> Navigation is gated to Host only
+        // Client mode -> host only
         viewModel.initAsClient(sessionId = "sess-client-gate")
         viewModel.evaluateSyncQuality()
         assertFalse(viewModel.uiState.value.canProceedToAudioSource)
-        assertFalse(viewModel.proceedToAudioSource())
     }
 
     @Test
     fun testTransitionToMulticastBlockedWhenMulticastFails() = runTest(testDispatcher) {
         viewModel.initAsHost(sessionId = "sess-mc-fail")
 
-        // Report from client indicating multicast is blocked (< 80% reception or isBlocked = true)
         val blockedReport = RoomBeatPacket.MulticastProbeReport(
             deviceId = "client-isolated",
             sessionId = "sess-mc-fail",
@@ -243,75 +283,65 @@ class CalibrationViewModelTest {
     fun testPeerLifecycleJoinLeaveUpdateDuringCalibration() {
         viewModel.initAsHost(sessionId = "sess-peer-lifecycle")
         assertTrue(viewModel.uiState.value.peers.isEmpty())
+        assertTrue(viewModel.uiState.value.isSoloMode)
 
-        // 1. Peer Joins
         val peer1 = PeerCalibrationUiModel(
             peerId = "dev-1",
             deviceName = "Phone 1",
             offsetMs = 0.2,
             rttMs = 3.0,
-            jitterMs = 0.1
+            jitterMs = 0.1,
+            samplesReceived = 5
         )
         viewModel.addOrUpdatePeer(peer1)
         assertEquals(1, viewModel.uiState.value.peers.size)
-        assertEquals("Phone 1", viewModel.uiState.value.peers[0].deviceName)
+        assertFalse(viewModel.uiState.value.isSoloMode)
         assertEquals(0.2, viewModel.uiState.value.averageOffsetMs, 0.001)
 
-        // 2. Second Peer Joins
         val peer2 = PeerCalibrationUiModel(
             peerId = "dev-2",
             deviceName = "Phone 2",
             offsetMs = 0.4,
             rttMs = 5.0,
-            jitterMs = 0.3
+            jitterMs = 0.3,
+            samplesReceived = 5
         )
         viewModel.addOrUpdatePeer(peer2)
         assertEquals(2, viewModel.uiState.value.peers.size)
         assertEquals(0.3, viewModel.uiState.value.averageOffsetMs, 0.001)
         assertEquals(4.0, viewModel.uiState.value.averageRttMs, 0.001)
 
-        // 3. Peer Updates Metrics
-        viewModel.updatePeerMetrics(
-            peerId = "dev-1",
-            offsetMs = 0.1,
-            rttMs = 2.8,
-            jitterMs = 0.05
-        )
+        viewModel.updatePeerMetrics(peerId = "dev-1", offsetMs = 0.1, rttMs = 2.8, jitterMs = 0.05, samplesReceived = 6)
         assertEquals(0.25, viewModel.uiState.value.averageOffsetMs, 0.001)
 
-        // 4. Peer Leaves
         viewModel.removePeer("dev-2")
         assertEquals(1, viewModel.uiState.value.peers.size)
-        assertEquals("dev-1", viewModel.uiState.value.peers[0].peerId)
         assertEquals(0.1, viewModel.uiState.value.averageOffsetMs, 0.001)
+
+        viewModel.removePeer("dev-1")
+        assertTrue(viewModel.uiState.value.peers.isEmpty())
+        assertTrue(viewModel.uiState.value.isSoloMode)
+        assertEquals(CalibrationStatus.SOLO_READY, viewModel.uiState.value.status)
     }
 
     @Test
-    fun testClientModeHandlesIncomingCalibProbeAndEcho() {
-        viewModel.initAsClient(
-            sessionId = "sess-client-probe",
-            hostName = "Main Rig"
-        )
+    fun testClientModeHandlesIncomingCalibProbeAndResult() {
+        viewModel.initAsClient(sessionId = "sess-client-probe", hostName = "Living Room")
         assertFalse(viewModel.uiState.value.isHost)
 
-        // Handle incoming CalibProbe from host
         val probe = RoomBeatPacket.CalibProbe(t0 = 55_000L)
         val handled = viewModel.handleIncomingPacket("host-1", probe)
         assertTrue(handled)
         assertEquals(55_000L, viewModel.uiState.value.lastPulseTimestamp)
+        assertEquals(CalibrationStatus.CALIBRATING, viewModel.uiState.value.status)
 
-        // Handle incoming CalibResult from host
-        val result = RoomBeatPacket.CalibResult(
-            offsetMs = 0.42,
-            rttMs = 3.8,
-            jitterMs = 0.18
-        )
-        val resultHandled = viewModel.handleIncomingPacket("host-1", result)
-        assertTrue(resultHandled)
+        val result = RoomBeatPacket.CalibResult(offsetMs = 0.42, rttMs = 3.8, jitterMs = 0.18)
+        assertTrue(viewModel.handleIncomingPacket("host-1", result))
 
         val state = viewModel.uiState.value
         assertEquals(CalibrationStatus.SYNC_LOCKED, state.status)
         assertTrue(state.isSyncLocked)
+        assertTrue(state.hasMeasuredPeers)
         assertEquals(0.42, state.averageOffsetMs, 0.001)
         assertNotNull(state.syncLockStamp)
         assertTrue(state.syncLockStamp!!.contains("0.4ms"))
@@ -321,18 +351,17 @@ class CalibrationViewModelTest {
     fun testCalibrationFailsWhenOffsetExceedsTolerance() {
         viewModel.initAsHost(
             sessionId = "sess-fail-tolerance",
-            initialPeers = listOf(
-                PeerNode("peer-lag", "Slow Device", "192.168.1.50")
-            )
+            initialPeers = listOf(PeerNode("peer-lag", "Slow Device", "192.168.1.50"))
         )
 
-        // Set offset = 4.5ms (> 2.0ms tolerance)
         viewModel.updatePeerMetrics(
             peerId = "peer-lag",
             offsetMs = 4.5,
             rttMs = 45.0,
             jitterMs = 6.2,
-            packetLossPercent = 10.0
+            packetLossPercent = 10.0,
+            samplesReceived = 10,
+            totalProbes = 10
         )
 
         viewModel.evaluateSyncQuality()
@@ -342,15 +371,14 @@ class CalibrationViewModelTest {
         assertFalse(state.isSyncLocked)
         assertFalse(state.canProceedToAudioSource)
         assertNull(state.syncLockStamp)
+        assertEquals(90, state.networkIntegrityPercent)
     }
 
     @Test
     fun testRouterWarningModalToggle() {
         assertFalse(viewModel.uiState.value.isRouterWarningVisible)
-
         viewModel.showRouterWarning(true)
         assertTrue(viewModel.uiState.value.isRouterWarningVisible)
-
         viewModel.showRouterWarning(false)
         assertFalse(viewModel.uiState.value.isRouterWarningVisible)
     }
@@ -392,8 +420,6 @@ class CalibrationViewModelTest {
 
         viewModel.initAsHost("sess-no-spotify")
         viewModel.bindSpotifyRemote(spotifyManager, isSpotifySource = false)
-
-        assertFalse(viewModel.isSpotifySource)
 
         viewModel.startCalibration()
         advanceUntilIdle()

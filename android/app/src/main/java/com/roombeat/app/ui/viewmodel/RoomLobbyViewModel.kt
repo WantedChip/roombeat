@@ -3,10 +3,15 @@ package com.roombeat.app.ui.viewmodel
 import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.roombeat.app.network.NetworkInterfaceHelper
+import com.roombeat.app.network.discovery.DiscoveredRoom
 import com.roombeat.app.session.PeerNode
 import com.roombeat.app.session.PeerSessionManager
+import com.roombeat.app.session.PinGenerator
 import com.roombeat.app.session.QrMatrixGenerator
+import com.roombeat.app.session.QrParseResult
 import com.roombeat.app.session.QrSessionPayload
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,7 +19,18 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Immutable UI state for the Room Lobby screen.
+ * State machine for joining an existing room as a speaker.
+ */
+enum class JoinRoomState {
+    IDLE,
+    SCANNING,
+    CONNECTING,
+    JOINED,
+    ERROR
+}
+
+/**
+ * Immutable UI state for the Room Lobby screen (both Host creation and Join Room flows).
  */
 data class RoomLobbyUiState(
     val isHost: Boolean = true,
@@ -26,12 +42,21 @@ data class RoomLobbyUiState(
     val masterVolume: Float = 1.0f,
     val isConnected: Boolean = false,
     val isQrModalVisible: Boolean = false,
-    val currentStatusText: String = "LOBBY READY",
-    val hostName: String = "Host Rig",
-    val localIp: String = "127.0.0.1",
-    val port: Int = 8080,
+    val currentStatusText: String = "Ready",
+    val hostName: String = "My Phone",
+    val localIp: String = "",
+    val port: Int = NetworkInterfaceHelper.DEFAULT_SERVER_PORT,
     val sessionId: String = "",
-    val canProceed: Boolean = false
+    val canProceed: Boolean = false,
+    val joinState: JoinRoomState = JoinRoomState.IDLE,
+    val isNetworkAvailable: Boolean = true,
+    val networkHintMessage: String? = null,
+    val discoveredRooms: List<DiscoveredRoom> = emptyList(),
+    val isScanning: Boolean = false,
+    val isQrScannerVisible: Boolean = false,
+    val pinInput: String = "",
+    val joinErrorMessage: String? = null,
+    val hasCameraPermission: Boolean = false
 ) {
     val connectedPeerCount: Int
         get() = peers.count { !it.isDisconnectedOrReconnecting }
@@ -59,6 +84,15 @@ data class RoomLobbyUiState(
         if (port != other.port) return false
         if (sessionId != other.sessionId) return false
         if (canProceed != other.canProceed) return false
+        if (joinState != other.joinState) return false
+        if (isNetworkAvailable != other.isNetworkAvailable) return false
+        if (networkHintMessage != other.networkHintMessage) return false
+        if (discoveredRooms != other.discoveredRooms) return false
+        if (isScanning != other.isScanning) return false
+        if (isQrScannerVisible != other.isQrScannerVisible) return false
+        if (pinInput != other.pinInput) return false
+        if (joinErrorMessage != other.joinErrorMessage) return false
+        if (hasCameraPermission != other.hasCameraPermission) return false
         if (qrMatrix != null) {
             if (other.qrMatrix == null) return false
             if (!qrMatrix.contentDeepEquals(other.qrMatrix)) return false
@@ -82,14 +116,23 @@ data class RoomLobbyUiState(
         result = 31 * result + port
         result = 31 * result + sessionId.hashCode()
         result = 31 * result + canProceed.hashCode()
+        result = 31 * result + joinState.hashCode()
+        result = 31 * result + isNetworkAvailable.hashCode()
+        result = 31 * result + (networkHintMessage?.hashCode() ?: 0)
+        result = 31 * result + discoveredRooms.hashCode()
+        result = 31 * result + isScanning.hashCode()
+        result = 31 * result + isQrScannerVisible.hashCode()
+        result = 31 * result + pinInput.hashCode()
+        result = 31 * result + (joinErrorMessage?.hashCode() ?: 0)
+        result = 31 * result + hasCameraPermission.hashCode()
         result = 31 * result + (qrMatrix?.contentDeepHashCode() ?: 0)
         return result
     }
 }
 
 /**
- * ViewModel managing Room Lobby state, peer node telemetry, volume balancing,
- * QR modal toggling, and source selection navigation gate.
+ * ViewModel managing Room Lobby state, live nearby-room discovery, 6-digit code joining,
+ * QR sharing/scanning, connected speakers, and volume controls.
  */
 class RoomLobbyViewModel(
     initialSessionManager: PeerSessionManager? = null
@@ -101,6 +144,16 @@ class RoomLobbyViewModel(
     var sessionManager: PeerSessionManager? = initialSessionManager
         private set
 
+    // Host/Join action callbacks wired by MainActivity
+    var onJoinRoomRequested: ((DiscoveredRoom) -> Unit)? = null
+    var onJoinByPinRequested: ((String) -> Unit)? = null
+    var onJoinByQrRequested: ((QrSessionPayload) -> Unit)? = null
+    var onRefreshDiscoveryRequested: (() -> Unit)? = null
+    var onLeaveRoomRequested: (() -> Unit)? = null
+
+    private var peersCollectorJob: Job? = null
+    private var masterVolCollectorJob: Job? = null
+
     init {
         if (initialSessionManager != null) {
             bindSessionManager(initialSessionManager)
@@ -109,83 +162,200 @@ class RoomLobbyViewModel(
 
     /**
      * Initializes the lobby as the Host device.
+     * Never substitutes loopback (127.0.0.1); surfaces a friendly Wi-Fi/Hotspot-off hint instead.
      */
     fun initAsHost(
         pin: String,
-        ip: String,
+        ip: String?,
         port: Int,
         sessionId: String,
-        hostName: String = "Host Rig",
+        hostName: String = "My Phone",
         manager: PeerSessionManager? = null
     ) {
-        val payload = QrSessionPayload(
-            code = pin,
-            host = ip,
-            port = port,
-            session = sessionId
-        )
+        val validIp = ip?.takeIf { !NetworkInterfaceHelper.isLoopbackOrAnyLocal(it) }
+        val payload = if (validIp != null) {
+            QrMatrixGenerator.createHostPayload(
+                pin = pin,
+                port = port,
+                sessionId = sessionId,
+                host = validIp
+            )
+        } else {
+            null
+        }
 
-        val matrix = QrMatrixGenerator.generateMatrix(payload)
-        val bitmap = runCatching { QrMatrixGenerator.generateBitmap(payload) }.getOrNull()
+        val matrix = payload?.let { QrMatrixGenerator.generateMatrix(it) }
+        val bitmap = payload?.let { runCatching { QrMatrixGenerator.generateBitmap(it) }.getOrNull() }
 
-        val resolvedManager = manager ?: sessionManager ?: PeerSessionManager(
+        val resolvedManager = manager ?: PeerSessionManager(
             isHost = true,
             sessionId = sessionId,
             roomPin = pin,
             scope = viewModelScope
         )
-        this.sessionManager = resolvedManager
         bindSessionManager(resolvedManager)
 
+        val networkReady = validIp != null
         _uiState.update { current ->
             current.copy(
                 isHost = true,
                 roomPin = pin,
-                localIp = ip,
+                localIp = validIp ?: "",
                 port = port,
                 sessionId = sessionId,
                 hostName = hostName,
                 qrPayload = payload,
                 qrMatrix = matrix,
                 qrBitmap = bitmap,
-                isConnected = true,
-                currentStatusText = "HOSTING SESSION · WAITING FOR PEERS",
-                canProceed = true
+                isConnected = networkReady,
+                isNetworkAvailable = networkReady,
+                networkHintMessage = if (networkReady) null else "Turn on Wi-Fi or Portable Hotspot so other phones can join.",
+                currentStatusText = if (networkReady) "Waiting for speakers to join" else "Wi-Fi or Hotspot is off",
+                canProceed = true,
+                joinState = JoinRoomState.IDLE,
+                isScanning = false,
+                isQrScannerVisible = false,
+                joinErrorMessage = null
             )
         }
     }
 
     /**
-     * Initializes the lobby as a Client device connected to a host.
+     * Initializes Join Room in a real Scanning / Disconnected state (never fake Joined).
+     */
+    fun initAsJoinLobby(
+        isNetworkAvailable: Boolean = true,
+        localIp: String? = null
+    ) {
+        peersCollectorJob?.cancel()
+        masterVolCollectorJob?.cancel()
+        sessionManager = null
+
+        val cleanIp = localIp?.takeIf { !NetworkInterfaceHelper.isLoopbackOrAnyLocal(it) } ?: ""
+        val hint = if (isNetworkAvailable) {
+            null
+        } else {
+            "Connect to Wi-Fi or the host's Hotspot to find nearby rooms."
+        }
+
+        _uiState.update {
+            RoomLobbyUiState(
+                isHost = false,
+                roomPin = "",
+                localIp = cleanIp,
+                port = NetworkInterfaceHelper.DEFAULT_SERVER_PORT,
+                sessionId = "",
+                hostName = "",
+                isConnected = false,
+                canProceed = false,
+                joinState = if (isNetworkAvailable) JoinRoomState.SCANNING else JoinRoomState.IDLE,
+                isNetworkAvailable = isNetworkAvailable,
+                networkHintMessage = hint,
+                discoveredRooms = emptyList(),
+                isScanning = isNetworkAvailable,
+                isQrScannerVisible = false,
+                pinInput = "",
+                joinErrorMessage = null,
+                currentStatusText = if (isNetworkAvailable) "Looking for nearby rooms..." else "Wi-Fi or Hotspot is off"
+            )
+        }
+    }
+
+    /**
+     * Transitions the lobby into a connected Client state after a real handshake succeeds.
      */
     fun initAsClient(
         hostIp: String,
         port: Int,
         pin: String,
         sessionId: String,
-        hostName: String = "Host Rig",
+        hostName: String = "Host",
         manager: PeerSessionManager? = null
     ) {
-        val resolvedManager = manager ?: sessionManager ?: PeerSessionManager(
+        val cleanIp = hostIp.takeIf { !NetworkInterfaceHelper.isLoopbackOrAnyLocal(it) } ?: ""
+        val resolvedManager = manager ?: PeerSessionManager(
             isHost = false,
             sessionId = sessionId,
             roomPin = pin,
             scope = viewModelScope
         )
-        this.sessionManager = resolvedManager
         bindSessionManager(resolvedManager)
 
         _uiState.update { current ->
             current.copy(
                 isHost = false,
-                localIp = hostIp,
+                localIp = cleanIp,
                 port = port,
                 sessionId = sessionId,
                 roomPin = pin,
                 hostName = hostName,
                 isConnected = true,
-                currentStatusText = "CONNECTED TO $hostName · STANDBY",
+                joinState = JoinRoomState.JOINED,
+                isScanning = false,
+                isQrScannerVisible = false,
+                joinErrorMessage = null,
+                isNetworkAvailable = true,
+                networkHintMessage = null,
+                currentStatusText = "Joined $hostName",
                 canProceed = false
+            )
+        }
+    }
+
+    /**
+     * Updates the host's detected LAN IPv4 address (e.g. after toggling Wi-Fi or Hotspot).
+     */
+    fun updateLocalNetwork(
+        ip: String?,
+        port: Int = _uiState.value.port,
+        hint: String? = null
+    ) {
+        val validIp = ip?.takeIf { !NetworkInterfaceHelper.isLoopbackOrAnyLocal(it) }
+        val networkReady = validIp != null
+
+        _uiState.update { current ->
+            val payload = if (current.isHost && networkReady && current.roomPin.isNotBlank()) {
+                QrMatrixGenerator.createHostPayload(
+                    pin = current.roomPin,
+                    port = port,
+                    sessionId = current.sessionId,
+                    host = validIp
+                )
+            } else {
+                current.qrPayload
+            }
+            val matrix = if (payload != null && payload != current.qrPayload) {
+                QrMatrixGenerator.generateMatrix(payload)
+            } else {
+                if (networkReady) current.qrMatrix else null
+            }
+            val bitmap = if (payload != null && payload != current.qrPayload) {
+                runCatching { QrMatrixGenerator.generateBitmap(payload) }.getOrNull()
+            } else {
+                if (networkReady) current.qrBitmap else null
+            }
+
+            current.copy(
+                localIp = validIp ?: "",
+                port = port,
+                isNetworkAvailable = networkReady,
+                networkHintMessage = hint ?: if (networkReady) null else {
+                    if (current.isHost) {
+                        "Turn on Wi-Fi or Portable Hotspot so other phones can join."
+                    } else {
+                        "Connect to Wi-Fi or the host's Hotspot to find nearby rooms."
+                    }
+                },
+                qrPayload = if (networkReady) payload else null,
+                qrMatrix = matrix,
+                qrBitmap = bitmap,
+                isConnected = if (current.isHost) networkReady else current.isConnected,
+                currentStatusText = when {
+                    !networkReady -> "Wi-Fi or Hotspot is off"
+                    current.isHost -> "Waiting for speakers to join"
+                    current.isConnected -> "Joined ${current.hostName}"
+                    else -> "Looking for nearby rooms..."
+                }
             )
         }
     }
@@ -195,14 +365,17 @@ class RoomLobbyViewModel(
      */
     fun bindSessionManager(manager: PeerSessionManager) {
         this.sessionManager = manager
-        viewModelScope.launch {
+        peersCollectorJob?.cancel()
+        masterVolCollectorJob?.cancel()
+
+        peersCollectorJob = viewModelScope.launch {
             manager.peers.collect { peerList ->
                 _uiState.update { current ->
                     current.copy(peers = peerList)
                 }
             }
         }
-        viewModelScope.launch {
+        masterVolCollectorJob = viewModelScope.launch {
             manager.masterVolume.collect { volume ->
                 _uiState.update { current ->
                     current.copy(masterVolume = volume)
@@ -211,9 +384,164 @@ class RoomLobbyViewModel(
         }
     }
 
-    /**
-     * Toggles mute on an individual peer channel.
-     */
+    // ========================================================================
+    // Join Room Discovery, PIN Entry, and QR Scanning
+    // ========================================================================
+
+    fun setDiscoveredRooms(rooms: List<DiscoveredRoom>) {
+        _uiState.update { current ->
+            current.copy(discoveredRooms = rooms.filter { it.isValid })
+        }
+    }
+
+    fun setScanning(scanning: Boolean) {
+        _uiState.update { current ->
+            val nextJoinState = when {
+                current.isConnected -> JoinRoomState.JOINED
+                current.joinState == JoinRoomState.CONNECTING -> JoinRoomState.CONNECTING
+                current.joinState == JoinRoomState.ERROR && !scanning -> JoinRoomState.ERROR
+                scanning -> JoinRoomState.SCANNING
+                else -> JoinRoomState.IDLE
+            }
+            current.copy(
+                isScanning = scanning,
+                joinState = nextJoinState,
+                currentStatusText = if (scanning && !current.isConnected) "Looking for nearby rooms..." else current.currentStatusText
+            )
+        }
+    }
+
+    fun updatePinInput(pin: String) {
+        val digitsOnly = pin.filter { it in '0'..'9' }.take(PinGenerator.PIN_LENGTH)
+        _uiState.update { current ->
+            current.copy(
+                pinInput = digitsOnly,
+                joinErrorMessage = if (current.joinState == JoinRoomState.ERROR) null else current.joinErrorMessage,
+                joinState = if (current.joinState == JoinRoomState.ERROR) {
+                    if (current.isScanning) JoinRoomState.SCANNING else JoinRoomState.IDLE
+                } else {
+                    current.joinState
+                }
+            )
+        }
+    }
+
+    fun clearJoinError() {
+        _uiState.update { current ->
+            current.copy(
+                joinErrorMessage = null,
+                joinState = when {
+                    current.isConnected -> JoinRoomState.JOINED
+                    current.isScanning -> JoinRoomState.SCANNING
+                    else -> JoinRoomState.IDLE
+                }
+            )
+        }
+    }
+
+    fun setJoinError(message: String) {
+        _uiState.update { current ->
+            current.copy(
+                joinState = JoinRoomState.ERROR,
+                joinErrorMessage = message,
+                currentStatusText = message
+            )
+        }
+    }
+
+    fun setConnecting(targetLabel: String) {
+        _uiState.update { current ->
+            current.copy(
+                joinState = JoinRoomState.CONNECTING,
+                joinErrorMessage = null,
+                currentStatusText = "Joining $targetLabel..."
+            )
+        }
+    }
+
+    fun setCameraPermissionGranted(granted: Boolean) {
+        _uiState.update { it.copy(hasCameraPermission = granted) }
+    }
+
+    fun setQrScannerVisible(visible: Boolean) {
+        _uiState.update { current ->
+            current.copy(
+                isQrScannerVisible = visible,
+                joinErrorMessage = if (visible) null else current.joinErrorMessage
+            )
+        }
+    }
+
+    fun refreshDiscovery() {
+        if (!_uiState.value.isNetworkAvailable) {
+            setJoinError("Connect to Wi-Fi or the host's Hotspot first.")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                isScanning = true,
+                joinState = if (it.isConnected) JoinRoomState.JOINED else JoinRoomState.SCANNING,
+                joinErrorMessage = null,
+                currentStatusText = "Looking for nearby rooms..."
+            )
+        }
+        onRefreshDiscoveryRequested?.invoke()
+    }
+
+    fun joinDiscoveredRoom(room: DiscoveredRoom) {
+        if (!room.isValid) {
+            setJoinError("That room's address is no longer valid. Refresh and try again.")
+            return
+        }
+        setConnecting(room.displayName)
+        onJoinRoomRequested?.invoke(room)
+    }
+
+    fun joinByPin(pin: String) {
+        val clean = pin.filter { it in '0'..'9' }
+        if (!PinGenerator.isValidPin(clean)) {
+            setJoinError("Enter a valid 6-digit room code.")
+            return
+        }
+        if (!_uiState.value.isNetworkAvailable) {
+            setJoinError("Connect to Wi-Fi or the host's Hotspot to join.")
+            return
+        }
+        _uiState.update { it.copy(pinInput = clean) }
+        setConnecting("room ${PinGenerator.formatForDisplay(clean)}")
+        onJoinByPinRequested?.invoke(clean)
+    }
+
+    fun handleQrCodeScanned(rawCode: String, payload: QrSessionPayload? = null) {
+        val parsed = if (payload != null && !NetworkInterfaceHelper.isLoopbackOrAnyLocal(payload.host)) {
+            QrParseResult.Success(payload)
+        } else {
+            QrMatrixGenerator.parseSessionPayloadResult(rawCode)
+        }
+
+        when (parsed) {
+            is QrParseResult.Success -> {
+                _uiState.update { it.copy(isQrScannerVisible = false, pinInput = parsed.payload.code) }
+                setConnecting("room ${PinGenerator.formatForDisplay(parsed.payload.code)}")
+                onJoinByQrRequested?.invoke(parsed.payload)
+            }
+            is QrParseResult.Error -> {
+                _uiState.update {
+                    it.copy(
+                        isQrScannerVisible = false,
+                        joinState = JoinRoomState.ERROR,
+                        joinErrorMessage = parsed.message,
+                        currentStatusText = parsed.message
+                    )
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    // Speaker & Volume Controls
+    // ========================================================================
+
     fun togglePeerMute(peerId: String) {
         sessionManager?.togglePeerMute(peerId) ?: run {
             _uiState.update { current ->
@@ -226,9 +554,6 @@ class RoomLobbyViewModel(
         }
     }
 
-    /**
-     * Updates channel volume for an individual peer node.
-     */
     fun setPeerVolume(peerId: String, volume: Float) {
         val clamped = volume.coerceIn(0.0f, 2.0f)
         sessionManager?.setPeerVolume(peerId, clamped) ?: run {
@@ -242,9 +567,6 @@ class RoomLobbyViewModel(
         }
     }
 
-    /**
-     * Sets master output volume across the entire rig.
-     */
     fun setMasterVolume(volume: Float) {
         val clamped = volume.coerceIn(0.0f, 2.0f)
         sessionManager?.setMasterVolume(clamped) ?: run {
@@ -254,18 +576,12 @@ class RoomLobbyViewModel(
         }
     }
 
-    /**
-     * Toggles visibility of the high-contrast QR code modal dialog.
-     */
     fun setQrModalVisible(visible: Boolean) {
         _uiState.update { current ->
             current.copy(isQrModalVisible = visible)
         }
     }
 
-    /**
-     * Kicks a peer from the room.
-     */
     fun kickPeer(peerId: String) {
         sessionManager?.kickPeer(peerId) ?: run {
             _uiState.update { current ->
@@ -275,22 +591,26 @@ class RoomLobbyViewModel(
     }
 
     /**
-     * Host action to proceed from lobby to audio source selection (Flow 5).
-     * @return true if valid to proceed, false otherwise.
+     * Checks whether the host can proceed from the room lobby to choosing audio.
      */
     fun proceedToSourceSelection(): Boolean {
-        return _uiState.value.isHost && _uiState.value.isConnected
+        return _uiState.value.isHost && _uiState.value.canProceed
     }
 
     /**
-     * Gracefully leaves or terminates the active session.
+     * Gracefully leaves or terminates the active room session.
      */
     fun leaveRoom() {
+        onLeaveRoomRequested?.invoke()
         sessionManager?.leaveRoom()
         _uiState.update { current ->
             current.copy(
                 isConnected = false,
-                currentStatusText = "SESSION TERMINATED",
+                isScanning = false,
+                isQrModalVisible = false,
+                isQrScannerVisible = false,
+                joinState = JoinRoomState.IDLE,
+                currentStatusText = "Left room",
                 peers = emptyList()
             )
         }
@@ -298,6 +618,8 @@ class RoomLobbyViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        peersCollectorJob?.cancel()
+        masterVolCollectorJob?.cancel()
         sessionManager?.stopHeartbeat()
     }
 }

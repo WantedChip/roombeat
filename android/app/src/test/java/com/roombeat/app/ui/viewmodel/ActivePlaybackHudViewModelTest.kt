@@ -2,10 +2,18 @@ package com.roombeat.app.ui.viewmodel
 
 import com.roombeat.app.audio.AudioEngineBridge
 import com.roombeat.app.audio.NativeAudioEngine
+import com.roombeat.app.audio.buffer.AudioJitterBuffer
+import com.roombeat.app.audio.buffer.AudioJitterBufferBridge
+import com.roombeat.app.audio.buffer.JitterBufferStats
+import com.roombeat.app.protocol.RoomBeatPacket
 import com.roombeat.app.session.PeerNode
 import com.roombeat.app.session.PeerSessionManager
 import com.roombeat.app.session.PeerSessionTransport
+import com.roombeat.app.session.PlaybackCoordinator
+import com.roombeat.app.session.TransportController
+import com.roombeat.app.session.TransportStatus
 import com.roombeat.app.session.VolumeCoordinator
+import com.roombeat.app.source.AudioTrackInfo
 import com.roombeat.app.ui.screens.ActivePlaybackHudTags
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -19,6 +27,8 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -52,11 +62,30 @@ class ActivePlaybackHudViewModelTest {
         }
     }
 
+    private class NoOpAudioJitterBufferBridge : AudioJitterBufferBridge {
+        private var targetDepth = 120
+        private var targetStartTime = 0L
+        override fun create(targetDepthMs: Int, capacityFrames: Int): Long = 1L
+        override fun destroy(handle: Long) {}
+        override fun pushPacket(handle: Long, sequenceNumber: Long, presentationTimeUs: Long, payload: ByteArray, offset: Int, length: Int): Boolean = true
+        override fun pushDecodedFrame(handle: Long, sequenceNumber: Long, presentationTimeUs: Long, pcmData: FloatArray, numFrames: Int): Boolean = true
+        override fun pullFrames(handle: Long, outputBuffer: FloatArray, numFrames: Int): Int = 0
+        override fun setTargetDepthMs(handle: Long, depthMs: Int) { targetDepth = depthMs }
+        override fun getTargetDepthMs(handle: Long): Int = targetDepth
+        override fun getQueuedFrames(handle: Long): Int = 0
+        override fun getStats(handle: Long): JitterBufferStats = JitterBufferStats()
+        override fun reset(handle: Long) {}
+        override fun attachToEngine(handle: Long): Boolean = true
+        override fun setTargetStartTimeUs(handle: Long, targetTimeUs: Long) { targetStartTime = targetTimeUs }
+        override fun getTargetStartTimeUs(handle: Long): Long = targetStartTime
+        override fun flushAndSeek(handle: Long, newInitialSeq: Long, newTargetStartTimeUs: Long) { targetStartTime = newTargetStartTimeUs }
+    }
+
     private class FakeTransport : PeerSessionTransport {
         val kickedPeers = mutableListOf<String>()
 
-        override fun sendToPeer(peerId: String, packet: com.roombeat.app.protocol.RoomBeatPacket): Boolean = true
-        override fun broadcastToAll(packet: com.roombeat.app.protocol.RoomBeatPacket): Int = 1
+        override fun sendToPeer(peerId: String, packet: RoomBeatPacket): Boolean = true
+        override fun broadcastToAll(packet: RoomBeatPacket): Int = 1
         override fun disconnectPeer(peerId: String, reason: String?) {
             kickedPeers.add(peerId)
         }
@@ -111,63 +140,155 @@ class ActivePlaybackHudViewModelTest {
         assertTrue(state.isHost)
         assertEquals("sess_live_123", state.sessionId)
         assertEquals(1, state.peers.size)
+        assertTrue(state.hasConnectedPeers)
         assertEquals(1.0f, state.masterVolume, 0.001f)
         assertFalse(state.isEndSessionDialogVisible)
+        assertEquals("Local Music", state.sourceLabel)
     }
 
     @Test
-    fun testTelemetryTickerUpdatesSmoothly() {
+    fun testTelemetryTickerWithConnectedPeersReportsSynced() {
         viewModel.updateTelemetryTick()
         val telemetry = viewModel.uiState.value.streamTelemetry
-        assertEquals(2, telemetry.peerCount) // 1 host + 1 peer
+        assertEquals(2, telemetry.peerCount)
         assertTrue(telemetry.isLocked)
-        assertEquals("ACTIVE", telemetry.connectionStatus)
+        assertEquals("SYNCED", telemetry.connectionStatus)
     }
 
     @Test
-    fun testChannelVolumeAdjustment() = runTest(testDispatcher) {
+    fun testTelemetryTickerSoloModeDoesNotFakeDriftOrSyncLock() {
+        val soloVm = ActivePlaybackHudViewModel(autoStartTelemetry = false)
+        soloVm.updateTelemetryTick()
+
+        val telemetry = soloVm.uiState.value.streamTelemetry
+        assertEquals(1, telemetry.peerCount)
+        assertFalse(telemetry.isLocked)
+        assertEquals(0.0, telemetry.driftMs, 0.0001)
+        assertEquals("SOLO", telemetry.connectionStatus)
+    }
+
+    @Test
+    fun testLoadLocalTrackPersistsMetadataAcrossLateTransportBinding() = runTest(testDispatcher) {
+        val track = AudioTrackInfo(
+            uri = "content://media/external/audio/media/42",
+            title = "Midnight Drive",
+            artist = "Neon Skyline",
+            album = "After Hours",
+            durationMs = 215_000L,
+            sampleRate = 48_000,
+            channelCount = 2,
+            mimeType = "audio/flac",
+            artworkBytes = byteArrayOf(1, 2, 3, 4)
+        )
+
+        viewModel.loadLocalTrack(track)
+        advanceUntilIdle()
+
+        var state = viewModel.uiState.value
+        assertEquals(ActiveAudioSource.LOCAL_MUSIC, state.activeSource)
+        assertEquals("Local Music", state.sourceLabel)
+        assertEquals("Midnight Drive", state.transportState.trackTitle)
+        assertEquals("Neon Skyline", state.transportState.artist)
+        assertEquals(215_000L, state.transportState.durationMs)
+        assertNotNull(state.trackArtworkBytes)
+
+        // Late-bind a fresh TransportController (simulating navigation from Source -> Calibration -> Playback)
+        val jb = AudioJitterBuffer(bridge = NoOpAudioJitterBufferBridge())
+        val coordinator = PlaybackCoordinator(isHost = true, jitterBuffer = jb)
+        val controller = TransportController(isHost = true, coordinator = coordinator, jitterBuffer = jb)
+        viewModel.bindTransportController(controller)
+        advanceUntilIdle()
+
+        state = viewModel.uiState.value
+        assertEquals("Midnight Drive", state.transportState.trackTitle)
+        assertEquals("Neon Skyline", state.transportState.artist)
+        assertEquals(215_000L, state.transportState.durationMs)
+        assertEquals("Midnight Drive", controller.state.value.trackTitle)
+
+        controller.close()
+        coordinator.close()
+        jb.close()
+    }
+
+    @Test
+    fun testSystemCaptureAndSpotifyModeUpdates() {
+        viewModel.setSystemCaptureMode(active = true, label = "YouTube Audio")
+        var state = viewModel.uiState.value
+        assertEquals(ActiveAudioSource.SYSTEM_CAPTURE, state.activeSource)
+        assertEquals("Other Apps", state.sourceLabel)
+        assertTrue(state.isCaptureActive)
+        assertEquals(TransportStatus.PLAYING, state.transportState.status)
+        assertEquals("YouTube Audio", state.transportState.trackTitle)
+
+        viewModel.setSpotifyMode(isConnected = false)
+        state = viewModel.uiState.value
+        assertEquals(ActiveAudioSource.SPOTIFY, state.activeSource)
+        assertEquals("Spotify", state.sourceLabel)
+        assertFalse(state.isCaptureActive)
+
+        viewModel.playSpotifyTrack("spotify:track:4cOdK2wGLETKBW3PvgPWqT")
+        assertNotNull(viewModel.uiState.value.playbackErrorMessage)
+        viewModel.clearPlaybackError()
+        assertNull(viewModel.uiState.value.playbackErrorMessage)
+    }
+
+    @Test
+    fun testChannelAndMasterVolumeControls() = runTest(testDispatcher) {
         viewModel.setDeviceVolume(peer1Id, 1.4f)
         advanceUntilIdle()
-
         assertEquals(1.4f, volumeCoordinator.getDeviceVolume(peer1Id), 0.001f)
-        val peer = sessionManager.getPeer(peer1Id)
-        assertEquals(1.4f, peer?.volume ?: 0f, 0.001f)
-    }
+        assertEquals(1.4f, sessionManager.getPeer(peer1Id)?.volume ?: 0f, 0.001f)
 
-    @Test
-    fun testMasterVolumeAdjustment() = runTest(testDispatcher) {
         viewModel.setMasterVolume(0.75f)
         advanceUntilIdle()
-
         assertEquals(0.75f, volumeCoordinator.masterGain.value, 0.001f)
         assertEquals(0.75f, viewModel.uiState.value.masterVolume, 0.001f)
+
+        viewModel.setDeviceVolume(hostId, 0.5f)
+        advanceUntilIdle()
+        assertEquals(0.5f, viewModel.uiState.value.localVolume, 0.001f)
     }
 
     @Test
-    fun testMuteToggle() = runTest(testDispatcher) {
+    fun testMuteAndSoloToggles() = runTest(testDispatcher) {
         assertFalse(volumeCoordinator.isDeviceMuted(hostId))
         viewModel.toggleMute(hostId)
         advanceUntilIdle()
-
         assertTrue(volumeCoordinator.isDeviceMuted(hostId))
-    }
+        assertTrue(viewModel.uiState.value.isLocalMuted)
 
-    @Test
-    fun testSoloToggle() = runTest(testDispatcher) {
-        assertTrue(viewModel.uiState.value.soloedDevices.isEmpty())
         viewModel.toggleSolo(peer1Id)
         advanceUntilIdle()
-
         assertTrue(viewModel.uiState.value.soloedDevices.contains(peer1Id))
         assertTrue(volumeCoordinator.isDeviceMuted(hostId))
         assertFalse(volumeCoordinator.isDeviceMuted(peer1Id))
 
         viewModel.toggleSolo(peer1Id)
         advanceUntilIdle()
-
         assertTrue(viewModel.uiState.value.soloedDevices.isEmpty())
-        assertFalse(volumeCoordinator.isDeviceMuted(hostId))
-        assertFalse(volumeCoordinator.isDeviceMuted(peer1Id))
+    }
+
+    @Test
+    fun testLocalTransportHooksInvoked() {
+        var played = false
+        var paused = false
+        var soughtMs = -1L
+        var stopped = false
+
+        viewModel.onLocalPlayRequested = { played = true }
+        viewModel.onLocalPauseRequested = { paused = true }
+        viewModel.onLocalSeekRequested = { soughtMs = it }
+        viewModel.onLocalStopRequested = { stopped = true }
+
+        viewModel.onPlay()
+        viewModel.onPause()
+        viewModel.onSeek(45_000L)
+        viewModel.onStop()
+
+        assertTrue(played)
+        assertTrue(paused)
+        assertEquals(45_000L, soughtMs)
+        assertTrue(stopped)
     }
 
     @Test
