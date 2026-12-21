@@ -18,44 +18,32 @@ class HostLossRecoveryBannerTest {
 
     @Test
     fun testAttemptBadgeTextFormatting() {
-        val attempt1 = 1
+        val attempt = 1
         val maxAttempts = 3
-        val isReconnectingFalse = false
-        val text1 = if (isReconnectingFalse) "RECONNECTING..." else "ATTEMPT $attempt1 / $maxAttempts"
-        assertEquals("ATTEMPT 1 / 3", text1)
-
-        val isReconnectingTrue = true
-        val textReconnecting = if (isReconnectingTrue) "RECONNECTING..." else "ATTEMPT $attempt1 / $maxAttempts"
-        assertEquals("RECONNECTING...", textReconnecting)
+        assertEquals("Try 1 of 3", "Try $attempt of $maxAttempts")
+        assertEquals("Reconnecting…", if (true) "Reconnecting…" else "Try $attempt of $maxAttempts")
     }
 
     @Test
-    fun testRetryButtonLabelFormatting() {
-        val isReconnectingFalse = false
-        val labelNormal = if (isReconnectingFalse) "[ RECONNECTING... ]" else "[ RETRY CONNECTION ]"
-        assertEquals("[ RETRY CONNECTION ]", labelNormal)
+    fun testActionButtonLabels() {
+        val labelNormal = if (false) "Reconnecting…" else "Try Again"
+        val labelReconnecting = if (true) "Reconnecting…" else "Try Again"
 
-        val isReconnectingTrue = true
-        val labelReconnecting = if (isReconnectingTrue) "[ RECONNECTING... ]" else "[ RETRY CONNECTION ]"
-        assertEquals("[ RECONNECTING... ]", labelReconnecting)
-    }
-
-    @Test
-    fun testReturnToLobbyButtonLabel() {
-        val returnLabel = "[ RETURN TO LOBBY ]"
-        assertEquals("[ RETURN TO LOBBY ]", returnLabel)
+        assertEquals("Try Again", labelNormal)
+        assertEquals("Reconnecting…", labelReconnecting)
+        assertEquals("Back", "Back")
     }
 
     @Test
     fun testErrorMessageFallback() {
-        val defaultMessage = "Host connection lost — Attempt Reconnect or Return to Lobby. Audio faded out cleanly (50ms) to prevent clicks/pops."
-        val customError = "Connection refused by host: socket reset"
+        val defaultMessage = "Audio was paused safely. You can try reconnecting or go back to join another room."
+        val customError = "Could not reach the host phone."
 
-        val effectiveMsg1 = null ?: defaultMessage
-        assertEquals(defaultMessage, effectiveMsg1)
-        assertTrue(effectiveMsg1.contains("Audio faded out cleanly (50ms)"))
+        val effective1 = null ?: defaultMessage
+        assertEquals(defaultMessage, effective1)
+        assertTrue(effective1.contains("paused safely"))
 
-        val effectiveMsg2 = customError ?: defaultMessage
-        assertEquals(customError, effectiveMsg2)
+        val effective2 = customError ?: defaultMessage
+        assertEquals(customError, effective2)
     }
 }

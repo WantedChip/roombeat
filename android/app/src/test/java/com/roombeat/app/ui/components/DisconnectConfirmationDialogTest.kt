@@ -1,7 +1,6 @@
 package com.roombeat.app.ui.components
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,40 +19,38 @@ class DisconnectConfirmationDialogTest {
     @Test
     fun testHostDialogTitlesAndLabels() {
         val isHost = true
-        val title = if (isHost) "DISCONNECT ALL NODES?" else "LEAVE SESSION?"
-        val confirmText = if (isHost) "[ DISCONNECT ALL ]" else "[ LEAVE SESSION ]"
+        val title = if (isHost) "End this room?" else "Leave this room?"
+        val confirmText = if (isHost) "End Room" else "Leave"
 
-        assertEquals("DISCONNECT ALL NODES?", title)
-        assertEquals("[ DISCONNECT ALL ]", confirmText)
+        assertEquals("End this room?", title)
+        assertEquals("End Room", confirmText)
     }
 
     @Test
     fun testPeerDialogTitlesAndLabels() {
         val isHost = false
-        val title = if (isHost) "DISCONNECT ALL NODES?" else "LEAVE SESSION?"
-        val confirmText = if (isHost) "[ DISCONNECT ALL ]" else "[ LEAVE SESSION ]"
+        val title = if (isHost) "End this room?" else "Leave this room?"
+        val confirmText = if (isHost) "End Room" else "Leave"
 
-        assertEquals("LEAVE SESSION?", title)
-        assertEquals("[ LEAVE SESSION ]", confirmText)
+        assertEquals("Leave this room?", title)
+        assertEquals("Leave", confirmText)
     }
 
     @Test
-    fun testNodeCountReadoutFormatting() {
-        val countSingle = 1
-        val textSingle = "$countSingle ACTIVE NODE${if (countSingle == 1) "" else "S"} IN SESSION"
-        assertEquals("1 ACTIVE NODE IN SESSION", textSingle)
+    fun testSpeakerCountReadoutFormatting() {
+        val single = 1
+        assertEquals("1 speaker connected", "${if (single == 1) "1 speaker" else "$single speakers"} connected")
 
-        val countMultiple = 8
-        val textMultiple = "$countMultiple ACTIVE NODE${if (countMultiple == 1) "" else "S"} IN SESSION"
-        assertEquals("8 ACTIVE NODES IN SESSION", textMultiple)
+        val multiple = 4
+        assertEquals("4 speakers connected", "${if (multiple == 1) "1 speaker" else "$multiple speakers"} connected")
     }
 
     @Test
     fun testWarningMessageVariations() {
-        val hostMsg = "This will immediately terminate playback, stop audio streaming, and disconnect all participating phone nodes from the room."
-        val peerMsg = "This will disconnect your device from the room, stop local audio playback, and return to mode selection."
+        val hostMsg = "Music will stop and all connected phones will return to the home screen."
+        val peerMsg = "This phone will stop playing and return to the home screen."
 
-        assertTrue(hostMsg.contains("disconnect all participating phone nodes"))
-        assertTrue(peerMsg.contains("return to mode selection"))
+        assertTrue(hostMsg.contains("return to the home screen"))
+        assertTrue(peerMsg.contains("stop playing"))
     }
 }

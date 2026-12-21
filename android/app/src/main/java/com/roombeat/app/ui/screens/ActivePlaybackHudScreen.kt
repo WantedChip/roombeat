@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -25,17 +24,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.roombeat.app.audio.ChannelLevels
 import com.roombeat.app.session.PeerConnectionState
 import com.roombeat.app.session.PeerNode
@@ -46,6 +46,7 @@ import com.roombeat.app.ui.components.BeaconStatus
 import com.roombeat.app.ui.components.DisconnectConfirmationDialog
 import com.roombeat.app.ui.components.HostLossRecoveryBanner
 import com.roombeat.app.ui.components.MultiChannelVuMeter
+import com.roombeat.app.ui.components.SpotifyTrackSelectorSheet
 import com.roombeat.app.ui.components.StatusBeacon
 import com.roombeat.app.ui.components.StreamTelemetry
 import com.roombeat.app.ui.components.TactileButtonVariant
@@ -53,26 +54,22 @@ import com.roombeat.app.ui.components.TactileFaderSlider
 import com.roombeat.app.ui.components.TactileKeycapButton
 import com.roombeat.app.ui.components.TelemetryHeaderBadge
 import com.roombeat.app.ui.components.TransportControlBar
-import com.roombeat.app.ui.theme.BorderActive
 import com.roombeat.app.ui.theme.BorderMilled
 import com.roombeat.app.ui.theme.CabinetGroteskFontFamily
 import com.roombeat.app.ui.theme.ChassisBase
 import com.roombeat.app.ui.theme.GeneralSansFontFamily
-import com.roombeat.app.ui.theme.JetBrainsMonoFontFamily
 import com.roombeat.app.ui.theme.RoomBeatTheme
 import com.roombeat.app.ui.theme.SignalOrange
-import com.roombeat.app.ui.theme.SurfaceElevated
 import com.roombeat.app.ui.theme.SurfacePanel
 import com.roombeat.app.ui.theme.SurfaceRecessed
 import com.roombeat.app.ui.theme.SyncAmber
 import com.roombeat.app.ui.theme.SyncGreen
 import com.roombeat.app.ui.theme.SyncRed
 import com.roombeat.app.ui.theme.TextBone
-import com.roombeat.app.ui.theme.TextDim
 import com.roombeat.app.ui.theme.TextMuted
+import com.roombeat.app.ui.viewmodel.ActiveAudioSource
 import com.roombeat.app.ui.viewmodel.ActivePlaybackHudUiState
 import com.roombeat.app.ui.viewmodel.ActivePlaybackHudViewModel
-import java.util.Locale
 
 /**
  * UI Test tags for [ActivePlaybackHudScreen].
@@ -93,16 +90,8 @@ object ActivePlaybackHudTags {
 }
 
 /**
- * Master Active Playback HUD screen composable wired to [ActivePlaybackHudViewModel].
- *
- * Implements sub-phase v0.8.2:
- * 1. Top Bar: [TelemetryHeaderBadge] displaying live stream telemetry, codec badge,
- *    room title, peer count, and phosphor sync indicator.
- * 2. Center Console: [MultiChannelVuMeter] displaying all participating phone nodes with IEC 60268-10 ballistics.
- * 3. Channel Strip Controls: Channel cards per connected device with [TactileFaderSlider] (magnetic 0dB/-inf detents),
- *    tactile Mute button, Solo button, device monogram (`[HOST]`, `[P1]`, etc.), and connection health beacon.
- * 4. Bottom Dock: Master Volume Fader, Play/Pause/Seek transport bar, and high-visibility `[ END SESSION ]` button.
- * 5. Hardware aesthetics: strictly adheres to Tactile Acoustic Industrial design system.
+ * Consumer-first Now Playing screen with album artwork, transport controls,
+ * room volume, compact sound levels, and per-speaker controls.
  */
 @Composable
 fun ActivePlaybackHudScreen(
@@ -111,6 +100,7 @@ fun ActivePlaybackHudScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    var spotifyInputUri by remember { mutableStateOf("") }
 
     ActivePlaybackHudContent(
         uiState = uiState,
@@ -134,13 +124,24 @@ fun ActivePlaybackHudScreen(
             viewModel.returnToLobbyFromRecovery()
             onSessionEnded()
         },
+        onOpenSpotifySheet = { viewModel.setSpotifySheetVisible(true) },
+        onDismissPlaybackError = { viewModel.clearPlaybackError() },
         modifier = modifier
+    )
+
+    SpotifyTrackSelectorSheet(
+        isOpen = uiState.isSpotifySheetVisible,
+        inputUri = spotifyInputUri,
+        onInputChanged = { spotifyInputUri = it },
+        onPlayTriggered = { uri ->
+            viewModel.playSpotifyTrack(uri)
+            viewModel.setSpotifySheetVisible(false)
+        },
+        onDismiss = { viewModel.setSpotifySheetVisible(false) },
+        isSpotifyConnected = uiState.isSpotifyConnected
     )
 }
 
-/**
- * Pure state-driven content implementation of the Active Playback HUD.
- */
 @Composable
 fun ActivePlaybackHudContent(
     uiState: ActivePlaybackHudUiState,
@@ -158,8 +159,13 @@ fun ActivePlaybackHudContent(
     onConfirmEndSession: () -> Unit = {},
     onRetryHostReconnect: () -> Unit = {},
     onReturnToLobbyFromRecovery: () -> Unit = {},
+    onOpenSpotifySheet: () -> Unit = {},
+    onDismissPlaybackError: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val totalSpeakers = uiState.totalDeviceCount
+    val speakerLabel = if (totalSpeakers == 1) "1 speaker" else "$totalSpeakers speakers"
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -169,23 +175,22 @@ fun ActivePlaybackHudContent(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // ================================================================
-            // 1. TOP BAR: Real-Time Stream Telemetry Badge
-            // ================================================================
+            // 1. Clean Room Status Header
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag(ActivePlaybackHudTags.TOP_BAR)
             ) {
                 TelemetryHeaderBadge(
-                    telemetry = uiState.streamTelemetry
+                    telemetry = uiState.streamTelemetry,
+                    sourceLabel = uiState.sourceLabel
                 )
             }
 
-            // Unexpected Host Loss Recovery Banner
+            // Host Reconnect Banner
             AnimatedVisibility(
                 visible = uiState.recoveryState is RecoveryState.HostLost ||
                     uiState.recoveryState is RecoveryState.Reconnecting ||
@@ -206,26 +211,115 @@ fun ActivePlaybackHudContent(
                 )
             }
 
-            // Scrollable Center Rack Console: VU Peak Meter + Channel Strips
+            // Error Banner (if any)
+            if (!uiState.playbackErrorMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = SyncRed.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, SyncRed.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = uiState.playbackErrorMessage,
+                            fontFamily = GeneralSansFontFamily,
+                            fontSize = 13.sp,
+                            color = TextBone,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        TactileKeycapButton(
+                            onClick = onDismissPlaybackError,
+                            variant = TactileButtonVariant.SURFACE,
+                            cornerRadius = 8.dp,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text("OK", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+
+            // Scrollable Main Feed
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .testTag(ActivePlaybackHudTags.CHANNEL_STRIPS_SECTION),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(bottom = 8.dp)
             ) {
-                // ============================================================
-                // 2. CENTER CONSOLE: Multi-Channel VU Peak Meter
-                // ============================================================
+                // 2. Prominent Now Playing Card
+                item {
+                    TransportControlBar(
+                        state = uiState.transportState,
+                        artworkBytes = uiState.trackArtworkBytes,
+                        sourceLabel = uiState.sourceLabel,
+                        onPlay = onPlay,
+                        onPause = onPause,
+                        onSeek = onSeek,
+                        onStop = onStop,
+                        modifier = Modifier.testTag(ActivePlaybackHudTags.TRANSPORT_BAR)
+                    )
+                }
+
+                // Quick Spotify Picker CTA when Spotify is the active source
+                if (uiState.isHost && uiState.activeSource == ActiveAudioSource.SPOTIFY) {
+                    item {
+                        TactileKeycapButton(
+                            onClick = onOpenSpotifySheet,
+                            variant = TactileButtonVariant.SURFACE,
+                            cornerRadius = 12.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Text("Pick a Spotify Song", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+
+                // 3. Room Volume Card
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = SurfacePanel,
+                        border = BorderStroke(1.dp, BorderMilled),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp)
+                        ) {
+                            TactileFaderSlider(
+                                value = uiState.masterVolume,
+                                onValueChange = onMasterVolumeChange,
+                                isMuted = uiState.isMasterMuted,
+                                label = "Room Volume",
+                                showMarkings = true,
+                                showSnapChip = true,
+                                modifier = Modifier.testTag(ActivePlaybackHudTags.MASTER_FADER)
+                            )
+                        }
+                    }
+                }
+
+                // 4. Compact Sound Levels Visualizer
                 item {
                     val channels = if (uiState.channelLevels.isNotEmpty()) {
                         uiState.channelLevels
                     } else {
-                        // Fallback channels derived from host + connected peers
                         buildList {
-                            add(ChannelLevels(channelId = uiState.localDeviceId, name = "Host"))
-                            uiState.peers.forEachIndexed { idx, peer ->
-                                add(ChannelLevels(channelId = peer.id, name = "P${idx + 1}"))
+                            add(ChannelLevels(channelId = uiState.localDeviceId, name = "This phone"))
+                            uiState.peers.forEach { peer ->
+                                add(ChannelLevels(channelId = peer.id, name = peer.name))
                             }
                         }
                     }
@@ -238,63 +332,57 @@ fun ActivePlaybackHudContent(
                         MultiChannelVuMeter(
                             channels = channels,
                             isReducedMotion = uiState.isReducedMotion,
-                            meterHeight = 160.dp,
-                            title = "REALTIME AUDIO MATRIX · IEC 60268-10"
+                            meterHeight = 132.dp,
+                            title = "Sound Levels"
                         )
                     }
                 }
 
-                // Section divider label
+                // 5. Connected Speakers Section Header
                 item {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 4.dp, bottom = 2.dp),
+                            .padding(top = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "CHANNEL STRIP MATRIX (${uiState.totalDeviceCount} NODES)",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            color = TextDim,
-                            letterSpacing = 0.06.sp
+                            text = "Connected Speakers ($speakerLabel)",
+                            style = RoomBeatTheme.typography.headingMd.copy(fontSize = 16.sp),
+                            color = TextBone
                         )
 
                         if (uiState.soloedDevices.isNotEmpty()) {
                             Surface(
-                                color = SurfaceRecessed,
-                                shape = RoundedCornerShape(3.dp),
-                                border = BorderStroke(1.dp, SyncAmber)
+                                color = SyncAmber.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(8.dp)
                             ) {
                                 Text(
-                                    text = "[ SOLO ACTIVE: ${uiState.soloedDevices.size} ]",
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
+                                    text = "Solo on",
+                                    fontFamily = GeneralSansFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp,
                                     color = SyncAmber,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
                         }
                     }
                 }
 
-                // ============================================================
-                // 3. CHANNEL STRIP CONTROLS: Host Rig Channel Card
-                // ============================================================
+                // Host Speaker Card
                 if (uiState.isHost) {
                     item {
                         val isHostSoloed = uiState.soloedDevices.contains(uiState.localDeviceId)
-                        val isHostMuted = (uiState.soloedDevices.isNotEmpty() && !isHostSoloed)
+                        val isHostMuted = uiState.isLocalMuted || (uiState.soloedDevices.isNotEmpty() && !isHostSoloed)
 
                         HudChannelCard(
-                            monogram = "[HOST]",
-                            deviceName = "Host Rig (Local)",
-                            telemetryText = "MASTER NODE · 0.0ms",
+                            monogram = "Host",
+                            deviceName = "This phone",
+                            telemetryText = "Main phone",
                             beaconStatus = BeaconStatus.LOCKED,
-                            volume = 1.0f,
+                            volume = uiState.localVolume,
                             isMuted = isHostMuted,
                             isSoloed = isHostSoloed,
                             onVolumeChange = { vol -> onVolumeChange(uiState.localDeviceId, vol) },
@@ -306,14 +394,13 @@ fun ActivePlaybackHudContent(
                     }
                 }
 
-                // Connected Peer Channel Cards
+                // Peer Speaker Cards
                 itemsIndexed(
                     items = uiState.peers,
                     key = { _, peer -> peer.id }
-                ) { index, peer ->
+                ) { _, peer ->
                     val isPeerSoloed = uiState.soloedDevices.contains(peer.id)
                     val isPeerMuted = peer.isMuted || (uiState.soloedDevices.isNotEmpty() && !isPeerSoloed)
-                    val monogram = "[P${index + 1}]"
 
                     val beaconStatus = when {
                         peer.state == PeerConnectionState.RECONNECTING -> BeaconStatus.WARNING
@@ -322,16 +409,16 @@ fun ActivePlaybackHudContent(
                         else -> BeaconStatus.LOCKED
                     }
 
-                    val telemetryText = when (peer.state) {
-                        PeerConnectionState.RECONNECTING -> "RETRY ${peer.reconnectAttempt}/${peer.maxReconnectAttempts}"
-                        PeerConnectionState.DISCONNECTED -> "DISCONNECTED"
-                        PeerConnectionState.CONNECTED -> String.format(Locale.US, "±%.1fms · 0.0%% loss", peer.rttMs)
+                    val statusText = when (peer.state) {
+                        PeerConnectionState.RECONNECTING -> "Reconnecting…"
+                        PeerConnectionState.DISCONNECTED -> "Offline"
+                        PeerConnectionState.CONNECTED -> if (peer.rttMs > 25.0) "Weak signal" else "Connected"
                     }
 
                     HudChannelCard(
-                        monogram = monogram,
+                        monogram = "Speaker",
                         deviceName = peer.name,
-                        telemetryText = telemetryText,
+                        telemetryText = statusText,
                         beaconStatus = beaconStatus,
                         volume = peer.volume,
                         isMuted = isPeerMuted,
@@ -341,75 +428,34 @@ fun ActivePlaybackHudContent(
                         onVolumeChange = { vol -> onVolumeChange(peer.id, vol) },
                         onMuteToggle = { onMuteToggle(peer.id) },
                         onSoloToggle = { onSoloToggle(peer.id) },
-                        onKick = if (uiState.isHost) {
-                            { onKickPeer(peer.id) }
-                        } else null,
+                        onKick = if (uiState.isHost) { { onKickPeer(peer.id) } } else null,
                         modifier = Modifier.testTag("${ActivePlaybackHudTags.CHANNEL_CARD_PREFIX}${peer.id}")
                     )
                 }
             }
 
-            // ================================================================
-            // 4. BOTTOM DOCK: Master Gain Fader, Transport Bar & End Session
-            // ================================================================
-            Surface(
+            // 6. Sticky Bottom End/Leave Button
+            TactileKeycapButton(
+                onClick = onShowEndSessionDialog,
+                variant = TactileButtonVariant.DESTRUCTIVE,
+                cornerRadius = 12.dp,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag(ActivePlaybackHudTags.BOTTOM_DOCK),
-                color = SurfacePanel,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, BorderMilled)
+                    .height(50.dp)
+                    .testTag(ActivePlaybackHudTags.END_SESSION_BUTTON)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Master Output Volume Fader
-                    TactileFaderSlider(
-                        value = uiState.masterVolume,
-                        onValueChange = onMasterVolumeChange,
-                        label = "MASTER OUTPUT GAIN",
-                        showMarkings = true,
-                        showSnapChip = true,
-                        modifier = Modifier.testTag(ActivePlaybackHudTags.MASTER_FADER)
-                    )
-
-                    // Synchronized Transport Control Bar
-                    TransportControlBar(
-                        state = uiState.transportState,
-                        onPlay = onPlay,
-                        onPause = onPause,
-                        onSeek = onSeek,
-                        onStop = onStop,
-                        modifier = Modifier.testTag(ActivePlaybackHudTags.TRANSPORT_BAR)
-                    )
-
-                    // High-Visibility End Session Keycap Button
-                    TactileKeycapButton(
-                        onClick = onShowEndSessionDialog,
-                        variant = TactileButtonVariant.DESTRUCTIVE,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag(ActivePlaybackHudTags.END_SESSION_BUTTON)
-                    ) {
-                        Text(
-                            text = if (uiState.isHost) "[ END SESSION · DISCONNECT ALL ]" else "[ LEAVE SESSION ]",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            letterSpacing = 0.06.sp
-                        )
-                    }
-                }
+                Text(
+                    text = if (uiState.isHost) "End Room" else "Leave Room",
+                    fontFamily = GeneralSansFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
 
-        // ====================================================================
-        // Confirmation Modal: End Active Session
-        // ====================================================================
         if (uiState.isEndSessionDialogVisible) {
             DisconnectConfirmationDialog(
                 isHost = uiState.isHost,
@@ -425,12 +471,7 @@ fun ActivePlaybackHudContent(
 }
 
 /**
- * Dedicated hardware channel strip card for the Active HUD screen.
- * Features:
- * - Device monogram: `[HOST]`, `[P1]`, `[P2]`, etc.
- * - Device model name and live telemetry badge.
- * - Tactile Mute and Solo keycap buttons with active status styling.
- * - [TactileFaderSlider] with magnetic 0dB / -inf detent snapping.
+ * Consumer-friendly speaker card with Mute, Solo, optional Remove, and Volume slider.
  */
 @Composable
 fun HudChannelCard(
@@ -452,17 +493,10 @@ fun HudChannelCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .alpha(if (isDisconnected) 0.40f else 1.0f),
-        shape = RoundedCornerShape(8.dp),
+            .alpha(if (isDisconnected) 0.55f else 1.0f),
+        shape = RoundedCornerShape(14.dp),
         color = SurfacePanel,
-        border = BorderStroke(
-            1.dp,
-            when {
-                isSoloed -> SyncAmber
-                isMuted -> BorderMilled
-                else -> BorderMilled
-            }
-        )
+        border = BorderStroke(1.dp, if (isSoloed) SyncAmber else BorderMilled)
     ) {
         Column(
             modifier = Modifier
@@ -470,29 +504,35 @@ fun HudChannelCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Header Row: Monogram, Name, and Telemetry Beacon
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Device Monogram Badge: [HOST], [P1], etc.
                     Surface(
-                        color = SurfaceRecessed,
-                        shape = RoundedCornerShape(3.dp),
-                        border = BorderStroke(1.dp, BorderActive)
+                        color = if (monogram.equals("Host", ignoreCase = true) || monogram == "[HOST]") {
+                            SignalOrange.copy(alpha = 0.14f)
+                        } else {
+                            SurfaceRecessed
+                        },
+                        shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
                             text = monogram,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
+                            fontFamily = GeneralSansFontFamily,
+                            fontWeight = FontWeight.SemiBold,
                             fontSize = 11.sp,
-                            color = if (monogram == "[HOST]") SignalOrange else SyncGreen,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            color = if (monogram.equals("Host", ignoreCase = true) || monogram == "[HOST]") {
+                                SignalOrange
+                            } else {
+                                SyncGreen
+                            },
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
 
@@ -507,128 +547,110 @@ fun HudChannelCard(
                     )
                 }
 
-                // Telemetry status readout & beacon
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = telemetryText,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp,
-                        color = when (beaconStatus) {
-                            BeaconStatus.LOCKED -> SyncGreen
-                            BeaconStatus.WARNING -> SyncAmber
-                            BeaconStatus.ERROR -> SyncRed
-                            else -> TextDim
-                        }
-                    )
+                Spacer(modifier = Modifier.width(8.dp))
 
-                    StatusBeacon(
-                        status = beaconStatus,
-                        size = 6.dp
-                    )
-
-                    if (onKick != null) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                        TactileKeycapButton(
-                            onClick = onKick,
-                            variant = TactileButtonVariant.DESTRUCTIVE,
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                            cornerRadius = 3.dp
-                        ) {
-                            Text(
-                                text = "✕",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
+                StatusBeacon(
+                    status = beaconStatus,
+                    label = telemetryText,
+                    size = 7.dp
+                )
             }
 
-            // Controls Row: Mute Keycap, Solo Keycap, and Fader
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Solo Button
                 TactileKeycapButton(
                     onClick = onSoloToggle,
                     variant = if (isSoloed) TactileButtonVariant.PRIMARY else TactileButtonVariant.SURFACE,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    cornerRadius = 4.dp
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    cornerRadius = 8.dp
                 ) {
                     Text(
-                        text = if (isSoloed) "[ SOLOED ]" else "[ SOLO ]",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        color = if (isSoloed) TextBone else TextMuted
+                        text = if (isSoloed) "Soloed" else "Solo",
+                        fontFamily = GeneralSansFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
-                // Mute Button
                 TactileKeycapButton(
                     onClick = onMuteToggle,
                     variant = if (isMuted) TactileButtonVariant.DESTRUCTIVE else TactileButtonVariant.SURFACE,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    cornerRadius = 4.dp
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    cornerRadius = 8.dp
                 ) {
                     Text(
-                        text = if (isMuted) "[ MUTED ]" else "[ MUTE ]",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp
+                        text = if (isMuted) "Muted" else "Mute",
+                        fontFamily = GeneralSansFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                if (onKick != null) {
+                    TactileKeycapButton(
+                        onClick = onKick,
+                        variant = TactileButtonVariant.DESTRUCTIVE,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        cornerRadius = 8.dp
+                    ) {
+                        Text(
+                            text = "Remove",
+                            fontFamily = GeneralSansFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
 
-            // Tactile Fader with 0dB and -inf magnetic detents
             TactileFaderSlider(
                 value = volume,
                 onValueChange = onVolumeChange,
                 isMuted = isMuted,
                 isEnabled = isEnabled,
-                showMarkings = true,
+                showMarkings = false,
                 showSnapChip = true,
-                label = "CHANNEL GAIN"
+                label = "Volume"
             )
         }
     }
 }
 
-// ============================================================================
-// Compose Previews
-// ============================================================================
-
-@Preview(name = "Active Playback HUD Host", showBackground = true, backgroundColor = 0xFF0B0C0E)
+@Preview(name = "Now Playing Screen", showBackground = true, backgroundColor = 0xFF0B0C0E)
 @Composable
 private fun PreviewActivePlaybackHudHost() {
     RoomBeatTheme {
         ActivePlaybackHudContent(
             uiState = ActivePlaybackHudUiState(
-                roomName = "STUDIO RACK A",
+                roomName = "Living Room",
                 isHost = true,
                 streamTelemetry = StreamTelemetry(
-                    roomName = "STUDIO RACK A",
-                    peerCount = 4,
-                    driftMs = 0.2,
-                    packetLossPercent = 0.0
+                    roomName = "Living Room",
+                    peerCount = 2,
+                    driftMs = 0.4,
+                    packetLossPercent = 0.0,
+                    connectionStatus = "Live"
                 ),
                 peers = listOf(
-                    PeerNode(id = "p1", name = "Pixel 8 Pro", ip = "192.168.1.101", rttMs = 1.2, volume = 1.0f),
-                    PeerNode(id = "p2", name = "Galaxy S24", ip = "192.168.1.102", rttMs = 2.4, volume = 0.8f),
-                    PeerNode(id = "p3", name = "OnePlus 12", ip = "192.168.1.103", rttMs = 0.8, volume = 1.2f)
+                    PeerNode(id = "p1", name = "Pixel 8 Pro", ip = "192.168.1.101", rttMs = 2.1, volume = 1.0f)
                 ),
                 transportState = TransportState(
                     status = TransportStatus.PLAYING,
-                    trackTitle = "Midnight Resonance - NDK Mix",
-                    artist = "RoomBeat Sound Collective",
+                    trackTitle = "Blue Hair",
+                    artist = "TV Girl",
                     currentPositionMs = 84_000L,
-                    durationMs = 215_000L,
+                    durationMs = 216_000L,
                     isHost = true
                 )
             )

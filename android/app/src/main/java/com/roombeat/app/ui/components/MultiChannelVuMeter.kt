@@ -30,7 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -38,7 +37,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -48,6 +49,7 @@ import com.roombeat.app.audio.ChannelLevels
 import com.roombeat.app.ui.theme.BorderActive
 import com.roombeat.app.ui.theme.BorderMilled
 import com.roombeat.app.ui.theme.ChassisBase
+import com.roombeat.app.ui.theme.GeneralSansFontFamily
 import com.roombeat.app.ui.theme.JetBrainsMonoFontFamily
 import com.roombeat.app.ui.theme.RoomBeatTheme
 import com.roombeat.app.ui.theme.SurfacePanel
@@ -61,48 +63,25 @@ import com.roombeat.app.ui.theme.TextMuted
 import kotlinx.coroutines.isActive
 
 /**
- * Standard calibrated dB ticks for VU peak meter scale.
+ * Clean, evenly spaced scale ticks with guaranteed minimum pixel separation
+ * so labels never overlap at compact card heights.
  */
-private val SCALE_TICKS_DB = listOf(3.0f, 0.0f, -6.0f, -12.0f, -24.0f, -36.0f, -48.0f, -60.0f)
+private val SCALE_TICKS_DB = listOf(0.0f, -12.0f, -24.0f, -36.0f, -60.0f)
 
 /**
- * High-performance, multi-channel VU peak meter adhering strictly to the
- * Tactile Acoustic Industrial design system.
- *
- * Key features:
- * - Compose [Canvas] segmented hardware LED bars:
- *   - Phosphor Green (`#00E599`) below -6 dBFS
- *   - Amber (`#FFB800`) from -6 dBFS to 0 dBFS
- *   - Red (`#FF334B`) above 0 dBFS / clip
- * - IEC 60268-10 ballistic physics:
- *   - Instantaneous attack/rise (<=16ms)
- *   - 300ms peak hold indicator
- *   - 250ms exponential decay falloff
- * - High-efficiency 60fps/120fps Canvas drawing driven by frame time with zero Compose recomposition stutter.
- * - Reduced motion mode: renders solid static RMS bars with prominent numeric dB readout (`-3.2 dB`).
- * - Multi-channel view visualizing amplitude activity across local host and all connected peers.
- *
- * @param channels List of [ChannelLevels] representing all participating phone nodes.
- * @param modifier Outer layout modifier.
- * @param isReducedMotion Accessibility flag. When true, disables continuous 60fps frame loops
- *                        and renders solid static RMS bars with numeric dB readout.
- * @param segmentCount Number of discrete hardware LED segments per meter bar (default 24).
- * @param showScaleTicks Whether to render calibrated dBFS scale ticks on the left rail.
- * @param showNumericReadouts Whether to display monospaced dB readouts below channels.
- * @param meterHeight Height of the meter canvas area.
- * @param title Header title string.
- * @param onChannelClick Optional callback when a channel column is tapped.
+ * Live stereo level meter for each connected speaker.
+ * Uses smooth frame-synchronized drawing with automatic reduced-motion fallback.
  */
 @Composable
 fun MultiChannelVuMeter(
     channels: List<ChannelLevels>,
     modifier: Modifier = Modifier,
     isReducedMotion: Boolean = isSystemReducedMotionEnabled(),
-    segmentCount: Int = 24,
+    segmentCount: Int = 20,
     showScaleTicks: Boolean = true,
     showNumericReadouts: Boolean = true,
-    meterHeight: Dp = 190.dp,
-    title: String = "MULTI-CHANNEL VU METER",
+    meterHeight: Dp = 148.dp,
+    title: String = "Sound Levels",
     onChannelClick: ((String) -> Unit)? = null
 ) {
     MultiChannelVuMeter(
@@ -119,18 +98,18 @@ fun MultiChannelVuMeter(
 }
 
 /**
- * Overload of [MultiChannelVuMeter] backed directly by an [AudioRmsAnalyzer].
+ * Overload backed directly by an [AudioRmsAnalyzer].
  */
 @Composable
 fun MultiChannelVuMeter(
     analyzer: AudioRmsAnalyzer,
     modifier: Modifier = Modifier,
     isReducedMotion: Boolean = isSystemReducedMotionEnabled(),
-    segmentCount: Int = 24,
+    segmentCount: Int = 20,
     showScaleTicks: Boolean = true,
     showNumericReadouts: Boolean = true,
-    meterHeight: Dp = 190.dp,
-    title: String = "MULTI-CHANNEL VU METER",
+    meterHeight: Dp = 148.dp,
+    title: String = "Sound Levels",
     onChannelClick: ((String) -> Unit)? = null
 ) {
     val channelsMap by analyzer.channelsFlow.collectAsState()
@@ -139,7 +118,7 @@ fun MultiChannelVuMeter(
     MultiChannelVuMeter(
         channelsProvider = {
             if (channelsList.isNotEmpty()) channelsList else listOf(
-                ChannelLevels(channelId = AudioRmsAnalyzer.CHANNEL_LOCAL, name = "Host")
+                ChannelLevels(channelId = AudioRmsAnalyzer.CHANNEL_LOCAL, name = "This phone")
             )
         },
         modifier = modifier,
@@ -154,24 +133,22 @@ fun MultiChannelVuMeter(
 }
 
 /**
- * Primary lambda-driven [MultiChannelVuMeter] ensuring zero Compose recomposition overhead
- * during 60fps/120fps display rendering.
+ * Lambda-driven level meter to keep live animations smooth without excess recompositions.
  */
 @Composable
 fun MultiChannelVuMeter(
     channelsProvider: () -> List<ChannelLevels>,
     modifier: Modifier = Modifier,
     isReducedMotion: Boolean = isSystemReducedMotionEnabled(),
-    segmentCount: Int = 24,
+    segmentCount: Int = 20,
     showScaleTicks: Boolean = true,
     showNumericReadouts: Boolean = true,
-    meterHeight: Dp = 190.dp,
-    title: String = "MULTI-CHANNEL VU METER",
+    meterHeight: Dp = 148.dp,
+    title: String = "Sound Levels",
     onChannelClick: ((String) -> Unit)? = null
 ) {
     val typography = RoomBeatTheme.typography
 
-    // Display frame tick counter for 60fps/120fps hardware vsync invalidation
     var frameTick by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(isReducedMotion) {
@@ -190,7 +167,7 @@ fun MultiChannelVuMeter(
         modifier = modifier
             .fillMaxWidth()
             .testTag("multi_channel_vu_meter"),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(14.dp),
         color = SurfacePanel,
         border = BorderStroke(1.dp, BorderMilled)
     ) {
@@ -199,7 +176,7 @@ fun MultiChannelVuMeter(
                 .fillMaxWidth()
                 .padding(14.dp)
         ) {
-            // Module Header Bar
+            // Header Row — single line, non-colliding
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -207,33 +184,41 @@ fun MultiChannelVuMeter(
             ) {
                 Text(
                     text = title,
-                    style = typography.labelSm,
-                    color = TextBone
+                    style = typography.labelSm.copy(fontSize = 13.sp),
+                    color = TextBone,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
 
+                Spacer(modifier = Modifier.width(8.dp))
+
                 Text(
-                    text = if (isReducedMotion) "REDUCED MOTION · STATIC" else "60 FPS · IEC 60268-10",
-                    style = typography.codeXs,
-                    color = if (isReducedMotion) SyncAmber else SyncGreen
+                    text = if (isReducedMotion) "Static" else "Live",
+                    style = typography.labelSm.copy(fontSize = 11.sp),
+                    color = if (isReducedMotion) SyncAmber else SyncGreen,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Recessed Meter Cavity
+            // Recessed Meter Canvas
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(meterHeight)
-                    .background(SurfaceRecessed, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .background(SurfaceRecessed, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
             ) {
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("vu_meter_canvas")
                 ) {
-                    // Subscribe draw phase to 60fps frame tick without triggering recomposition
+                    @Suppress("UNUSED_VARIABLE")
                     val drawTick = frameTick
 
                     val channels = channelsProvider()
@@ -243,7 +228,7 @@ fun MultiChannelVuMeter(
                         listOf(
                             ChannelLevels(
                                 channelId = AudioRmsAnalyzer.CHANNEL_LOCAL,
-                                name = "HOST"
+                                name = "This phone"
                             )
                         )
                     }
@@ -253,17 +238,16 @@ fun MultiChannelVuMeter(
                         isReducedMotion = isReducedMotion,
                         segmentCount = segmentCount,
                         showScaleTicks = showScaleTicks,
-                        showNumericReadouts = showNumericReadouts,
                         textMeasurer = textMeasurer
                     )
                 }
             }
 
-            // Bottom Accessibility / Numeric dB Readout Strip
+            // Speaker labels & dB readout row below the meter
             if (showNumericReadouts) {
                 val currentChannels = channelsProvider()
                 val displayChannels = if (currentChannels.isNotEmpty()) currentChannels else listOf(
-                    ChannelLevels(channelId = AudioRmsAnalyzer.CHANNEL_LOCAL, name = "HOST")
+                    ChannelLevels(channelId = AudioRmsAnalyzer.CHANNEL_LOCAL, name = "This phone")
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -273,14 +257,20 @@ fun MultiChannelVuMeter(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (showScaleTicks) {
-                        Spacer(modifier = Modifier.width(34.dp))
+                        Spacer(modifier = Modifier.width(36.dp))
                     }
 
                     displayChannels.forEach { ch ->
                         val readColor = when {
                             ch.isClipping -> SyncRed
                             ch.maxRmsDbfs >= AudioRmsAnalyzer.GREEN_AMBER_THRESHOLD_DBFS -> SyncAmber
-                            else -> TextBone
+                            else -> TextMuted
+                        }
+                        val displayName = ch.name.ifEmpty { ch.channelId }
+                        val levelLabel = if (ch.maxRmsDbfs <= AudioRmsAnalyzer.MIN_DBFS + 0.5f) {
+                            "Quiet"
+                        } else {
+                            ch.formattedDbfs
                         }
 
                         Column(
@@ -290,20 +280,23 @@ fun MultiChannelVuMeter(
                                     onChannelClick?.invoke(ch.channelId)
                                 }
                                 .semantics {
-                                    contentDescription = "${ch.name.ifEmpty { ch.channelId }}: ${ch.formattedDbfs}"
+                                    contentDescription = "$displayName level: $levelLabel"
                                 },
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = (ch.name.ifEmpty { ch.channelId }).uppercase().take(8),
-                                style = typography.codeXs,
-                                color = TextMuted,
-                                maxLines = 1
+                                text = displayName,
+                                fontFamily = GeneralSansFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.sp,
+                                color = TextBone,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
 
                             Text(
-                                text = ch.formattedDbfs,
-                                style = typography.codeXs.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                                text = levelLabel,
+                                style = typography.codeXs.copy(fontSize = 10.sp),
                                 color = readColor,
                                 maxLines = 1,
                                 modifier = Modifier.testTag("vu_db_readout_${ch.channelId}")
@@ -316,69 +309,69 @@ fun MultiChannelVuMeter(
     }
 }
 
-/**
- * Draws the scale ticks and channel LED bars onto the Canvas DrawScope.
- */
 private fun DrawScope.drawMultiChannelVu(
     channels: List<ChannelLevels>,
     isReducedMotion: Boolean,
     segmentCount: Int,
     showScaleTicks: Boolean,
-    showNumericReadouts: Boolean,
     textMeasurer: TextMeasurer?
 ) {
-    val scaleWidthPx = if (showScaleTicks) 34.dp.toPx() else 0f
-    val meterTop = 16.dp.toPx()
-    val meterBottom = size.height - (if (showNumericReadouts) 22.dp.toPx() else 4.dp.toPx())
+    val scaleWidthPx = if (showScaleTicks) 36.dp.toPx() else 0f
+    val meterTop = 8.dp.toPx()
+    val meterBottom = size.height - 8.dp.toPx()
     val meterHeightPx = maxOf(10f, meterBottom - meterTop)
 
-    // 1. Draw Calibrated dBFS Scale Ticks on Left Rail
+    // 1. Draw evenly spaced scale labels on left rail with anti-overlap guard
     if (showScaleTicks) {
         val tickStyle = TextStyle(
             fontFamily = JetBrainsMonoFontFamily,
             fontSize = 9.sp,
             color = TextDim
         )
+        val minSpacingPx = 14.dp.toPx()
+        var lastLabelY = Float.NEGATIVE_INFINITY
 
         for (db in SCALE_TICKS_DB) {
             val normalized = AudioRmsAnalyzer.dbfsToNormalized(db)
             val y = meterBottom - (normalized * meterHeightPx)
 
             val isClipTick = db >= 0f
-            val isAmberTick = db == -6f
             val tickColor = when {
-                isClipTick -> SyncRed.copy(alpha = 0.8f)
-                isAmberTick -> SyncAmber.copy(alpha = 0.8f)
+                isClipTick -> SyncAmber.copy(alpha = 0.7f)
                 else -> BorderActive
             }
 
-            // Notch line
             drawLine(
                 color = tickColor,
                 start = Offset(x = scaleWidthPx - 6.dp.toPx(), y = y),
-                end = Offset(x = scaleWidthPx, y = y),
-                strokeWidth = if (isClipTick || isAmberTick) 1.5.dp.toPx() else 1.dp.toPx()
+                end = Offset(x = scaleWidthPx - 1.dp.toPx(), y = y),
+                strokeWidth = 1.dp.toPx()
             )
 
-            // Text label
-            val labelStr = when {
-                db > 0f -> "+${db.toInt()}"
-                db == -60f -> "-INF"
-                else -> "${db.toInt()}"
-            }
-
-            if (textMeasurer != null) {
+            if (textMeasurer != null && kotlin.math.abs(y - lastLabelY) >= minSpacingPx) {
+                val labelStr = when {
+                    db <= -60f -> "−∞"
+                    db == 0f -> "0"
+                    else -> "${db.toInt()}"
+                }
+                val measured = textMeasurer.measure(labelStr, tickStyle)
+                val labelTop = (y - measured.size.height / 2f)
+                    .coerceIn(0f, (size.height - measured.size.height).coerceAtLeast(0f))
                 drawText(
                     textMeasurer = textMeasurer,
                     text = labelStr,
-                    topLeft = Offset(x = 2.dp.toPx(), y = y - 6.dp.toPx()),
+                    topLeft = Offset(
+                        x = (scaleWidthPx - 10.dp.toPx() - measured.size.width).coerceAtLeast(0f),
+                        y = labelTop
+                    ),
                     style = tickStyle
                 )
+                lastLabelY = y
             }
         }
     }
 
-    // 2. Draw Channels
+    // 2. Draw Stereo Channel Bars
     val availableWidthPx = size.width - scaleWidthPx
     val numChannels = maxOf(1, channels.size)
     val channelWidthPx = availableWidthPx / numChannels
@@ -389,26 +382,7 @@ private fun DrawScope.drawMultiChannelVu(
         val channelRightPx = scaleWidthPx + ((index + 1) * channelWidthPx) - channelPaddingPx
         val usableWidthPx = maxOf(10f, channelRightPx - channelLeftPx)
 
-        // Draw Channel Name Header on Canvas if textMeasurer available
-        if (textMeasurer != null) {
-            val nameStyle = TextStyle(
-                fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 9.sp,
-                color = TextMuted
-            )
-            val channelTag = (channel.name.ifEmpty { channel.channelId }).uppercase().take(8)
-            drawText(
-                textMeasurer = textMeasurer,
-                text = channelTag,
-                topLeft = Offset(channelLeftPx, 2.dp.toPx()),
-                style = nameStyle
-            )
-        }
-
         if (isReducedMotion) {
-            // =========================================================================
-            // REDUCED MOTION MODE: Solid static RMS bar with numeric dB readout
-            // =========================================================================
             drawReducedMotionChannel(
                 channel = channel,
                 leftPx = channelLeftPx,
@@ -418,21 +392,16 @@ private fun DrawScope.drawMultiChannelVu(
                 meterHeightPx = meterHeightPx
             )
         } else {
-            // =========================================================================
-            // HIGH-PERFORMANCE 60FPS MODE: Dual Stereo Segmented LED Ladder
-            // =========================================================================
             drawSegmentedLedChannel(
                 channel = channel,
                 leftPx = channelLeftPx,
                 widthPx = usableWidthPx,
-                topPx = meterTop,
                 bottomPx = meterBottom,
                 meterHeightPx = meterHeightPx,
                 segmentCount = segmentCount
             )
         }
 
-        // Draw divider between multiple channels
         if (index < numChannels - 1) {
             val dividerX = scaleWidthPx + ((index + 1) * channelWidthPx)
             drawLine(
@@ -445,19 +414,15 @@ private fun DrawScope.drawMultiChannelVu(
     }
 }
 
-/**
- * Draws the high-performance segmented hardware LED ladder for stereo Left & Right bars.
- */
 private fun DrawScope.drawSegmentedLedChannel(
     channel: ChannelLevels,
     leftPx: Float,
     widthPx: Float,
-    topPx: Float,
     bottomPx: Float,
     meterHeightPx: Float,
     segmentCount: Int
 ) {
-    val barGapPx = 3.dp.toPx()
+    val barGapPx = 4.dp.toPx()
     val barWidthPx = maxOf(4f, (widthPx - barGapPx) / 2f)
 
     val leftBarX = leftPx
@@ -478,11 +443,9 @@ private fun DrawScope.drawSegmentedLedChannel(
     val rightPeakHoldSegment = (rightNormPeakHold * (segmentCount - 1)).toInt()
 
     for (k in 0 until segmentCount) {
-        // k=0 is bottom (-60 dBFS), k=segmentCount-1 is top (+3 dBFS)
         val segNorm = (k + 0.5f) / segmentCount
         val segDbfs = AudioRmsAnalyzer.MIN_DBFS + segNorm * (AudioRmsAnalyzer.MAX_DBFS - AudioRmsAnalyzer.MIN_DBFS)
 
-        // Color coding: Green below -6 dB, Amber from -6 dB to 0 dB, Red above 0 dB / clip
         val segBaseColor = when {
             segDbfs > AudioRmsAnalyzer.CLIP_THRESHOLD_DBFS -> SyncRed
             segDbfs >= AudioRmsAnalyzer.GREEN_AMBER_THRESHOLD_DBFS -> SyncAmber
@@ -491,14 +454,9 @@ private fun DrawScope.drawSegmentedLedChannel(
 
         val segTopY = bottomPx - ((k + 1) * segmentHeightPx + k * segmentGapPx)
 
-        // --- Left Bar ---
-        val isLeftLit = (k.toFloat() / segmentCount) <= leftNormRms
-        val isLeftPeakHold = (k == leftPeakHoldSegment && channel.leftPeakHoldDbfs > AudioRmsAnalyzer.MIN_DBFS)
-        val leftColor = when {
-            isLeftPeakHold -> segBaseColor
-            isLeftLit -> segBaseColor
-            else -> segBaseColor.copy(alpha = 0.12f) // Unlit LED lens
-        }
+        val isLeftLit = (k.toFloat() / segmentCount) <= leftNormRms && channel.leftRmsDbfs > AudioRmsAnalyzer.MIN_DBFS + 0.5f
+        val isLeftPeakHold = (k == leftPeakHoldSegment && channel.leftPeakHoldDbfs > AudioRmsAnalyzer.MIN_DBFS + 0.5f)
+        val leftColor = if (isLeftLit || isLeftPeakHold) segBaseColor else segBaseColor.copy(alpha = 0.12f)
 
         drawRoundRect(
             color = leftColor,
@@ -507,14 +465,9 @@ private fun DrawScope.drawSegmentedLedChannel(
             cornerRadius = cornerRadius
         )
 
-        // --- Right Bar ---
-        val isRightLit = (k.toFloat() / segmentCount) <= rightNormRms
-        val isRightPeakHold = (k == rightPeakHoldSegment && channel.rightPeakHoldDbfs > AudioRmsAnalyzer.MIN_DBFS)
-        val rightColor = when {
-            isRightPeakHold -> segBaseColor
-            isRightLit -> segBaseColor
-            else -> segBaseColor.copy(alpha = 0.12f)
-        }
+        val isRightLit = (k.toFloat() / segmentCount) <= rightNormRms && channel.rightRmsDbfs > AudioRmsAnalyzer.MIN_DBFS + 0.5f
+        val isRightPeakHold = (k == rightPeakHoldSegment && channel.rightPeakHoldDbfs > AudioRmsAnalyzer.MIN_DBFS + 0.5f)
+        val rightColor = if (isRightLit || isRightPeakHold) segBaseColor else segBaseColor.copy(alpha = 0.12f)
 
         drawRoundRect(
             color = rightColor,
@@ -525,9 +478,6 @@ private fun DrawScope.drawSegmentedLedChannel(
     }
 }
 
-/**
- * Draws a solid static RMS bar with numeric dB readout for accessibility & reduced motion.
- */
 private fun DrawScope.drawReducedMotionChannel(
     channel: ChannelLevels,
     leftPx: Float,
@@ -543,7 +493,6 @@ private fun DrawScope.drawReducedMotionChannel(
     val rightBarX = leftPx + barWidthPx + barGapPx
     val cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
 
-    // Background recessed track for Left & Right
     drawRoundRect(
         color = ChassisBase,
         topLeft = Offset(leftBarX, topPx),
@@ -557,80 +506,52 @@ private fun DrawScope.drawReducedMotionChannel(
         cornerRadius = cornerRadius
     )
 
-    // Solid RMS Bar Left
     val leftNormRms = AudioRmsAnalyzer.dbfsToNormalized(channel.leftRmsDbfs)
     val leftFillHeight = leftNormRms * meterHeightPx
-    val leftFillTop = bottomPx - leftFillHeight
-
     val leftColor = when {
         channel.leftRmsDbfs > AudioRmsAnalyzer.CLIP_THRESHOLD_DBFS -> SyncRed
         channel.leftRmsDbfs >= AudioRmsAnalyzer.GREEN_AMBER_THRESHOLD_DBFS -> SyncAmber
         else -> SyncGreen
     }
-
     if (leftFillHeight > 0f) {
         drawRoundRect(
             color = leftColor,
-            topLeft = Offset(leftBarX, leftFillTop),
+            topLeft = Offset(leftBarX, bottomPx - leftFillHeight),
             size = Size(barWidthPx, leftFillHeight),
             cornerRadius = cornerRadius
         )
     }
 
-    // Solid RMS Bar Right
     val rightNormRms = AudioRmsAnalyzer.dbfsToNormalized(channel.rightRmsDbfs)
     val rightFillHeight = rightNormRms * meterHeightPx
-    val rightFillTop = bottomPx - rightFillHeight
-
     val rightColor = when {
         channel.rightRmsDbfs > AudioRmsAnalyzer.CLIP_THRESHOLD_DBFS -> SyncRed
         channel.rightRmsDbfs >= AudioRmsAnalyzer.GREEN_AMBER_THRESHOLD_DBFS -> SyncAmber
         else -> SyncGreen
     }
-
     if (rightFillHeight > 0f) {
         drawRoundRect(
             color = rightColor,
-            topLeft = Offset(rightBarX, rightFillTop),
+            topLeft = Offset(rightBarX, bottomPx - rightFillHeight),
             size = Size(barWidthPx, rightFillHeight),
             cornerRadius = cornerRadius
         )
     }
 }
 
-// =============================================================================
-// Previews
-// =============================================================================
-
-@Preview(name = "Multi-Channel VU Meter (4 Devices)", showBackground = true, backgroundColor = 0xFF0B0C0E)
+@Preview(name = "Sound Levels (4 Speakers)", showBackground = true, backgroundColor = 0xFF0B0C0E)
 @Composable
 private fun MultiChannelVuMeterActivePreview() {
     RoomBeatTheme {
         Box(modifier = Modifier.padding(16.dp)) {
             MultiChannelVuMeter(
                 channels = listOf(
-                    ChannelLevels(channelId = "host", name = "Host (Pixel 8)", leftRmsDbfs = -4.2f, rightRmsDbfs = -3.8f, leftPeakHoldDbfs = -1.2f, rightPeakHoldDbfs = -0.8f),
+                    ChannelLevels(channelId = "host", name = "This phone", leftRmsDbfs = -4.2f, rightRmsDbfs = -3.8f, leftPeakHoldDbfs = -1.2f, rightPeakHoldDbfs = -0.8f),
                     ChannelLevels(channelId = "peer1", name = "Galaxy S24", leftRmsDbfs = -9.5f, rightRmsDbfs = -8.1f, leftPeakHoldDbfs = -4.0f, rightPeakHoldDbfs = -3.5f),
                     ChannelLevels(channelId = "peer2", name = "OnePlus 12", leftRmsDbfs = -18.0f, rightRmsDbfs = -16.5f, leftPeakHoldDbfs = -12.0f, rightPeakHoldDbfs = -10.5f),
                     ChannelLevels(channelId = "peer3", name = "Pixel 7a", leftRmsDbfs = 1.2f, rightRmsDbfs = 0.8f, leftPeakHoldDbfs = 2.0f, rightPeakHoldDbfs = 1.5f, isClipping = true)
                 ),
                 isReducedMotion = false
-            )
-        }
-    }
-}
-
-@Preview(name = "Reduced Motion VU Meter (Static dB Readouts)", showBackground = true, backgroundColor = 0xFF0B0C0E)
-@Composable
-private fun MultiChannelVuMeterReducedMotionPreview() {
-    RoomBeatTheme {
-        Box(modifier = Modifier.padding(16.dp)) {
-            MultiChannelVuMeter(
-                channels = listOf(
-                    ChannelLevels(channelId = "host", name = "Host", leftRmsDbfs = -3.2f, rightRmsDbfs = -3.2f),
-                    ChannelLevels(channelId = "peer1", name = "Pixel 8", leftRmsDbfs = -12.4f, rightRmsDbfs = -11.8f)
-                ),
-                isReducedMotion = true
             )
         }
     }

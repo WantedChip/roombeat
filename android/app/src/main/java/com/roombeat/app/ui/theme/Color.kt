@@ -5,7 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-// Master Color Hex Tokens (Tactile Acoustic Industrial)
+// RoomBeat dark surface and accent color tokens
 val ChassisBase = Color(0xFF0B0C0E)
 val SurfacePanel = Color(0xFF13151A)
 val SurfaceElevated = Color(0xFF1A1D24)

@@ -8,10 +8,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -23,19 +26,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.roombeat.app.ui.theme.BorderMilled
+import com.roombeat.app.ui.theme.GeneralSansFontFamily
 import com.roombeat.app.ui.theme.RoomBeatTheme
 import com.roombeat.app.ui.theme.SurfacePanel
-import com.roombeat.app.ui.theme.SurfaceRecessed
 import com.roombeat.app.ui.theme.SyncAmber
 import com.roombeat.app.ui.theme.TextBone
-import com.roombeat.app.ui.theme.TextDim
 import com.roombeat.app.ui.theme.TextMuted
 
 /**
  * Action string for opening Android Tethering and Portable Hotspot settings.
- * Note: While referenced conceptually as `Settings.ACTION_TETHER_SETTINGS`, the underlying
- * Android platform intent action string is `"android.settings.TETHER_SETTINGS"`.
  */
 const val ACTION_TETHER_SETTINGS = "android.settings.TETHER_SETTINGS"
 
@@ -54,21 +55,13 @@ fun launchHotspotSettings(context: Context) {
             context.startActivity(intent)
             return
         } catch (_: Exception) {
-            // Continue to fallback intent
+            // Try next fallback
         }
     }
 }
 
 /**
- * Actionable Compose guidance card adhering to the "Tactile Acoustic Industrial" design system.
- * Displayed when local router AP isolation or IGMP snooping drops UDP multicast sync packets.
- *
- * Requirements:
- * - Machined obsidian (#13151A), milled border (#262A35), amber warning accent (#FFB800),
- *   signal orange button (#FF5500), General Sans / JetBrains Mono typography.
- * - Displays clear copy: "Local Wi-Fi router is blocking direct sync — Please turn on Host Portable Hotspot for instant connection".
- * - Keycap button to open Android system tethering settings (Settings.ACTION_TETHER_SETTINGS).
- * - Includes Compose @Preview and test tags for Compose testing.
+ * Friendly guidance card shown when the Wi-Fi router blocks phones from talking directly.
  */
 @Composable
 fun HotspotFallbackBanner(
@@ -80,9 +73,9 @@ fun HotspotFallbackBanner(
     val context = LocalContext.current
 
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(14.dp),
         color = SurfacePanel,
-        border = BorderStroke(1.dp, BorderMilled),
+        border = BorderStroke(1.dp, SyncAmber.copy(alpha = 0.65f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag("hotspot_fallback_banner")
@@ -93,78 +86,37 @@ fun HotspotFallbackBanner(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header: Warning Beacon Tag
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(SyncAmber, RoundedCornerShape(2.dp))
-                    )
-                    Text(
-                        text = "ROUTER AP ISOLATION DETECTED",
-                        style = RoomBeatTheme.typography.labelSm,
-                        color = SyncAmber,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(SyncAmber, CircleShape)
+                )
                 Text(
-                    text = "[ MULTICAST BLOCKED ]",
-                    style = RoomBeatTheme.typography.codeXs,
-                    color = TextDim
+                    text = "This Wi-Fi blocks speaker sync",
+                    style = RoomBeatTheme.typography.headingMd.copy(fontSize = 16.sp),
+                    color = SyncAmber,
+                    fontWeight = FontWeight.Bold
                 )
             }
 
-            // Primary Copy
             Text(
-                text = "Local Wi-Fi router is blocking direct sync — Please turn on Host Portable Hotspot for instant connection",
-                style = RoomBeatTheme.typography.bodyMd,
+                text = "Turn on your phone's hotspot and connect the other phones to it for a fast, direct connection.",
+                fontFamily = GeneralSansFontFamily,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
                 color = TextBone
             )
 
-            // Recessed Technical Readout
-            Surface(
-                shape = RoundedCornerShape(4.dp),
-                color = SurfaceRecessed,
-                border = BorderStroke(1.dp, BorderMilled),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "STATUS: MULTICAST_BLOCKED · RX < 80%",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = SyncAmber
-                    )
-                    Text(
-                        text = "AIRTIME: CONGESTED",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = TextMuted
-                    )
-                }
-            }
-
-            // Action Trigger Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TactileKeycapButton(
-                    text = "ENABLE HOTSPOT",
                     onClick = {
                         if (onOpenHotspotSettings != null) {
                             onOpenHotspotSettings()
@@ -173,38 +125,64 @@ fun HotspotFallbackBanner(
                         }
                     },
                     variant = TactileButtonVariant.PRIMARY,
+                    cornerRadius = 10.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(1.3f)
+                        .height(48.dp)
                         .testTag("hotspot_settings_button")
-                )
+                ) {
+                    Text(
+                        text = "Open Hotspot",
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
 
                 if (onShowDetails != null) {
                     TactileKeycapButton(
-                        text = "[ WHY HOTSPOT? ]",
                         onClick = onShowDetails,
                         variant = TactileButtonVariant.SURFACE,
-                        modifier = Modifier.testTag("hotspot_details_button")
-                    )
+                        cornerRadius = 10.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("hotspot_details_button")
+                    ) {
+                        Text(
+                            text = "Why?",
+                            color = TextMuted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
 
                 if (onDismiss != null) {
                     TactileKeycapButton(
-                        text = "[ DISMISS ]",
                         onClick = onDismiss,
                         variant = TactileButtonVariant.SURFACE,
-                        modifier = Modifier.testTag("hotspot_dismiss_button")
-                    )
+                        cornerRadius = 10.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("hotspot_dismiss_button")
+                    ) {
+                        Text(
+                            text = "Hide",
+                            color = TextMuted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-// ==========================================
-// Previews
-// ==========================================
-
-@Preview(name = "Hotspot Fallback Banner - Dark", showBackground = true, backgroundColor = 0xFF0B0C0E)
+@Preview(name = "Hotspot Fallback Banner", showBackground = true, backgroundColor = 0xFF0B0C0E)
 @Composable
 fun HotspotFallbackBannerPreview() {
     RoomBeatTheme {

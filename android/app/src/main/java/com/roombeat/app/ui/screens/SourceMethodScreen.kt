@@ -1,9 +1,6 @@
 package com.roombeat.app.ui.screens
 
 import android.graphics.BitmapFactory
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -19,12 +16,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,64 +29,55 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.roombeat.app.source.AudioTrackInfo
+import com.roombeat.app.source.capture.InstalledMediaApp
 import com.roombeat.app.source.local.AudioMetadataExtractor
-import com.roombeat.app.source.local.LocalFilePickerLauncher
 import com.roombeat.app.source.local.rememberLocalAudioFilePicker
+import com.roombeat.app.source.spotify.SpotifyAuthState
+import com.roombeat.app.source.spotify.SpotifyConstants
+import com.roombeat.app.source.spotify.SpotifyRemoteManager
+import com.roombeat.app.source.spotify.isConnected
+import com.roombeat.app.source.spotify.isConnecting
+import com.roombeat.app.source.spotify.isError
 import com.roombeat.app.ui.components.BeaconStatus
+import com.roombeat.app.ui.components.CaptureConsentDialog
+import com.roombeat.app.ui.components.CaptureConsentDialogMode
+import com.roombeat.app.ui.components.QuickLaunchDrawer
 import com.roombeat.app.ui.components.RecessedPanel
+import com.roombeat.app.ui.components.SpotifyGuidanceDialog
 import com.roombeat.app.ui.components.StatusBeacon
 import com.roombeat.app.ui.components.TactileButtonVariant
 import com.roombeat.app.ui.components.TactileKeycapButton
 import com.roombeat.app.ui.theme.BorderActive
 import com.roombeat.app.ui.theme.BorderMilled
 import com.roombeat.app.ui.theme.ChassisBase
+import com.roombeat.app.ui.theme.GeneralSansFontFamily
 import com.roombeat.app.ui.theme.RoomBeatTheme
 import com.roombeat.app.ui.theme.SignalOrange
+import com.roombeat.app.ui.theme.SpotifyGreen
 import com.roombeat.app.ui.theme.SurfaceElevated
 import com.roombeat.app.ui.theme.SurfacePanel
-import com.roombeat.app.ui.theme.SurfaceRecessed
 import com.roombeat.app.ui.theme.SyncAmber
 import com.roombeat.app.ui.theme.SyncGreen
 import com.roombeat.app.ui.theme.TextBone
 import com.roombeat.app.ui.theme.TextDim
 import com.roombeat.app.ui.theme.TextMuted
-import androidx.compose.runtime.collectAsState
-import com.roombeat.app.source.spotify.SpotifyAuthState
-import com.roombeat.app.source.spotify.SpotifyRemoteManager
-import com.roombeat.app.source.spotify.isConnected
-import com.roombeat.app.source.spotify.isConnecting
-import com.roombeat.app.source.spotify.isError
-import com.roombeat.app.ui.components.SpotifyGuidanceDialog
-import com.roombeat.app.ui.theme.SpotifyGreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Master Source Selector Screen for RoomBeat (Sub-phase v0.5.0 / Roadmap §8 / Flow 5).
- *
- * Adheres strictly to the "Tactile Acoustic Industrial" design system:
- * - Chassis background: #0B0C0E
- * - Module rack enclosures: #13151A with 1px #262A35 milled borders
- * - Signal Orange action triggers (#FF5500) & Phosphor Green sync beacons (#00E599)
- * - Typographic hierarchy: Cabinet Grotesk, General Sans, JetBrains Mono
- *
- * Displays the 3 audio ingest modules:
- * - Module 01: [ DEVICE AUDIO STORAGE ] — Active in v0.5.0, SAF picker + metadata extraction.
- * - Module 02: [ SYSTEM APP CAPTURE ] — Standby for Phase v0.6 (MediaProjection capture).
- * - Module 03: [ SPOTIFY APP REMOTE ] — Standby for Phase v0.7 (Spotify SDK control sync).
+ * Choose Music screen letting the host pick Local Music, Other Apps, or Spotify.
  */
 @Composable
 fun SourceMethodScreen(
@@ -99,16 +87,27 @@ fun SourceMethodScreen(
     initialTrackInfo: AudioTrackInfo? = null,
     metadataExtractor: AudioMetadataExtractor = remember { AudioMetadataExtractor.DEFAULT },
     spotifyRemoteManager: SpotifyRemoteManager = remember { SpotifyRemoteManager.DEFAULT },
-    onProceedToSpotify: (() -> Unit)? = null
+    onProceedToSpotify: (() -> Unit)? = null,
+    onStartSystemCapture: (() -> Unit)? = null,
+    onStopSystemCapture: (() -> Unit)? = null,
+    onProceedWithCapture: (() -> Unit)? = null,
+    isCaptureActive: Boolean = false,
+    captureStatusMessage: String? = null,
+    installedMediaApps: List<InstalledMediaApp> = emptyList(),
+    onOpenCaptureApp: ((InstalledMediaApp) -> Unit)? = null,
+    onSelectedTrackChanged: ((AudioTrackInfo) -> Unit)? = null,
+    onSpotifySelected: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    var selectedTrack by remember { mutableStateOf(initialTrackInfo) }
+    var selectedTrack by remember(initialTrackInfo) { mutableStateOf(initialTrackInfo) }
     var isExtracting by remember { mutableStateOf(false) }
 
     val spotifyAuthState by spotifyRemoteManager.authState.collectAsState()
     var guidanceError by remember { mutableStateOf<SpotifyAuthState.Error?>(null) }
+    var showCaptureConsent by remember { mutableStateOf(false) }
+    var showQuickLaunch by remember { mutableStateOf(false) }
 
     val filePicker = rememberLocalAudioFilePicker(
         onAudioFileSelected = { uri ->
@@ -118,6 +117,7 @@ fun SourceMethodScreen(
                 withContext(Dispatchers.Main) {
                     selectedTrack = trackInfo
                     isExtracting = false
+                    onSelectedTrackChanged?.invoke(trackInfo)
                 }
             }
         }
@@ -127,13 +127,51 @@ fun SourceMethodScreen(
         selectedTrack = selectedTrack,
         isExtracting = isExtracting,
         spotifyAuthState = spotifyAuthState,
+        isSpotifyConfigured = SpotifyConstants.isClientIdConfigured,
+        isCaptureActive = isCaptureActive,
+        captureStatusMessage = captureStatusMessage,
+        hasMediaApps = installedMediaApps.isNotEmpty(),
         onNavigateBack = onNavigateBack,
         onLaunchFilePicker = { filePicker.launch() },
         onProceedToPlayback = onProceedToPlayback,
-        onConnectSpotify = { spotifyRemoteManager.initiateWarmUp(context) },
-        onProceedToSpotify = onProceedToSpotify ?: {},
+        onRequestSystemCapture = { showCaptureConsent = true },
+        onStopSystemCapture = onStopSystemCapture,
+        onProceedWithCapture = onProceedWithCapture,
+        onOpenQuickLaunch = { showQuickLaunch = true },
+        onConnectSpotify = {
+            onSpotifySelected?.invoke()
+            spotifyRemoteManager.initiateWarmUp(context)
+        },
+        onProceedToSpotify = {
+            onSpotifySelected?.invoke()
+            onProceedToSpotify?.invoke()
+        },
         onShowSpotifyGuidance = { error -> guidanceError = error },
         modifier = modifier
+    )
+
+    CaptureConsentDialog(
+        isOpen = showCaptureConsent,
+        mode = CaptureConsentDialogMode.EXPLANATION,
+        onConfirm = {
+            showCaptureConsent = false
+            onStartSystemCapture?.invoke()
+        },
+        onDismiss = { showCaptureConsent = false }
+    )
+
+    QuickLaunchDrawer(
+        isOpen = showQuickLaunch,
+        apps = installedMediaApps,
+        isCaptureActive = isCaptureActive,
+        onAppSelected = { app ->
+            onOpenCaptureApp?.invoke(app)
+        },
+        onDismiss = { showQuickLaunch = false },
+        onNavigateToLocalStorage = {
+            showQuickLaunch = false
+            filePicker.launch()
+        }
     )
 
     guidanceError?.let { error ->
@@ -143,14 +181,17 @@ fun SourceMethodScreen(
             onRetry = {
                 guidanceError = null
                 spotifyRemoteManager.initiateWarmUp(context)
-            }
+            },
+            onSelectSystemCapture = if (onStartSystemCapture != null) {
+                {
+                    guidanceError = null
+                    showCaptureConsent = true
+                }
+            } else null
         )
     }
 }
 
-/**
- * Pure stateless content presentation for [SourceMethodScreen], facilitating Compose previews and testing.
- */
 @Composable
 fun SourceMethodContent(
     selectedTrack: AudioTrackInfo?,
@@ -160,6 +201,14 @@ fun SourceMethodContent(
     onProceedToPlayback: (AudioTrackInfo) -> Unit,
     modifier: Modifier = Modifier,
     spotifyAuthState: SpotifyAuthState = SpotifyAuthState.Disconnected,
+    isSpotifyConfigured: Boolean = SpotifyConstants.isClientIdConfigured,
+    isCaptureActive: Boolean = false,
+    captureStatusMessage: String? = null,
+    hasMediaApps: Boolean = false,
+    onRequestSystemCapture: () -> Unit = {},
+    onStopSystemCapture: (() -> Unit)? = null,
+    onProceedWithCapture: (() -> Unit)? = null,
+    onOpenQuickLaunch: () -> Unit = {},
     onConnectSpotify: () -> Unit = {},
     onProceedToSpotify: () -> Unit = {},
     onShowSpotifyGuidance: (SpotifyAuthState.Error) -> Unit = {}
@@ -173,10 +222,10 @@ fun SourceMethodContent(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // 1. Pinned Hardware Top Navigation Strip
+            // Non-colliding Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -187,45 +236,51 @@ fun SourceMethodContent(
                 TactileKeycapButton(
                     onClick = onNavigateBack,
                     variant = TactileButtonVariant.SURFACE,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("source_cancel_button")
+                    cornerRadius = 10.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("source_cancel_button")
+                ) {
+                    Text(text = "Back", maxLines = 1, softWrap = false)
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "CANCEL / LOBBY",
-                        style = RoomBeatTheme.typography.labelSm,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "AUDIO SOURCE SELECT",
+                        text = "Choose Music",
                         style = RoomBeatTheme.typography.headingMd,
-                        color = TextBone
+                        color = TextBone,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "[ AUDIO INGEST RACK · 3 CHANNELS ]",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = TextDim
+                        text = "Pick where your music plays from",
+                        fontFamily = GeneralSansFontFamily,
+                        fontSize = 12.sp,
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                StatusBeacon(
-                    status = BeaconStatus.LOCKED,
-                    label = "ONLINE"
-                )
+                Spacer(modifier = Modifier.size(48.dp))
             }
 
-            // 2. Central Scrollable Rack of Ingest Modules
+            // Music Source Cards
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(vertical = 4.dp)
             ) {
-                // MODULE 01: DEVICE AUDIO STORAGE (ACTIVE)
                 item {
-                    DeviceAudioStorageModule(
+                    LocalMusicCard(
                         selectedTrack = selectedTrack,
                         isExtracting = isExtracting,
                         onLaunchFilePicker = onLaunchFilePicker,
@@ -233,15 +288,22 @@ fun SourceMethodContent(
                     )
                 }
 
-                // MODULE 02: SYSTEM APP CAPTURE (STANDBY - PHASE v0.6)
                 item {
-                    SystemAppCaptureModule()
+                    OtherAppsCard(
+                        isCaptureActive = isCaptureActive,
+                        statusMessage = captureStatusMessage,
+                        hasMediaApps = hasMediaApps,
+                        onStartCapture = onRequestSystemCapture,
+                        onStopCapture = onStopSystemCapture,
+                        onContinue = onProceedWithCapture,
+                        onOpenApps = onOpenQuickLaunch
+                    )
                 }
 
-                // MODULE 03: SPOTIFY APP REMOTE (ACTIVE - PHASE v0.7)
                 item {
-                    SpotifyAppRemoteModule(
+                    SpotifyCard(
                         authState = spotifyAuthState,
+                        isConfigured = isSpotifyConfigured,
                         onConnectSpotify = onConnectSpotify,
                         onProceedToSpotify = onProceedToSpotify,
                         onShowGuidance = onShowSpotifyGuidance
@@ -249,136 +311,97 @@ fun SourceMethodContent(
                 }
             }
 
-            // 3. Bottom Hardware Telemetry Strip
+            // Clean Footer Note
             RecessedPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 10.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                cornerRadius = 10.dp,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "CHANNELS: 2 ACTIVE · 1 STANDBY",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = TextDim
-                    )
-                    Text(
-                        text = "MASTER PIPELINE: 48kHz / 20ms OPUS",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = SyncGreen
-                    )
-                }
+                Text(
+                    text = "Music stays on your local Wi-Fi — nothing is uploaded.",
+                    fontFamily = GeneralSansFontFamily,
+                    fontSize = 12.sp,
+                    color = TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
 }
 
-/**
- * Module 01: [ DEVICE AUDIO STORAGE ]
- */
 @Composable
-private fun DeviceAudioStorageModule(
+private fun LocalMusicCard(
     selectedTrack: AudioTrackInfo?,
     isExtracting: Boolean,
     onLaunchFilePicker: () -> Unit,
-    onProceedToPlayback: (AudioTrackInfo) -> Unit,
-    modifier: Modifier = Modifier
+    onProceedToPlayback: (AudioTrackInfo) -> Unit
 ) {
     Surface(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .testTag("module_01_card"),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(16.dp),
         color = SurfacePanel,
-        border = BorderStroke(1.dp, if (selectedTrack != null) BorderActive else BorderMilled)
+        border = BorderStroke(1.dp, if (selectedTrack != null) SignalOrange.copy(alpha = 0.7f) else BorderMilled)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header Row: Index + Title + Status Beacon
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "01 / 03",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = TextDim
-                    )
-                    Text(
-                        text = "DEVICE AUDIO STORAGE",
-                        style = RoomBeatTheme.typography.labelSm,
-                        color = TextBone,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
+                Text(
+                    text = "Local Music",
+                    style = RoomBeatTheme.typography.headingMd,
+                    color = TextBone
+                )
                 StatusBeacon(
                     status = BeaconStatus.LOCKED,
-                    label = if (selectedTrack != null) "LOADED" else "READY"
+                    label = if (selectedTrack != null) "Selected" else "Ready",
+                    size = 7.dp
                 )
             }
 
-            // Divider Line
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(BorderMilled)
-            )
-
             Text(
-                text = "Direct bit-accurate local audio file streaming via Storage Access Framework (SAF).",
-                style = RoomBeatTheme.typography.bodyMd,
+                text = "Play songs saved on your phone in full quality.",
+                fontFamily = GeneralSansFontFamily,
+                fontSize = 13.sp,
                 color = TextMuted
             )
 
             if (selectedTrack == null) {
-                // Empty state: instructions & file picker trigger
-                RecessedPanel(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(10.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "SUPPORTED FORMATS: MP3 · FLAC · WAV · M4A · AAC · OGG",
-                            style = RoomBeatTheme.typography.codeXs,
-                            color = TextDim
-                        )
-                        Text(
-                            text = "PERSISTENT ACCESS: SAF READ_URI_PERMISSION",
-                            style = RoomBeatTheme.typography.codeXs,
-                            color = SyncGreen
-                        )
-                    }
-                }
+                Text(
+                    text = "Supports MP3, FLAC, WAV, M4A, AAC, and OGG",
+                    fontFamily = GeneralSansFontFamily,
+                    fontSize = 12.sp,
+                    color = TextDim
+                )
 
                 TactileKeycapButton(
                     onClick = onLaunchFilePicker,
                     variant = TactileButtonVariant.PRIMARY,
+                    cornerRadius = 12.dp,
                     enabled = !isExtracting,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(50.dp)
                         .testTag("module_01_select_file_button")
                 ) {
                     Text(
-                        text = if (isExtracting) "READING METADATA..." else "[ SELECT AUDIO FILE ]"
+                        text = if (isExtracting) "Loading song…" else "Choose a Song",
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             } else {
-                // Loaded track state: Track card + telemetry badges + action triggers
                 TrackMetadataCard(
                     track = selectedTrack,
                     modifier = Modifier.testTag("module_01_track_info")
@@ -391,19 +414,24 @@ private fun DeviceAudioStorageModule(
                     TactileKeycapButton(
                         onClick = onLaunchFilePicker,
                         variant = TactileButtonVariant.SURFACE,
-                        modifier = Modifier.weight(1f)
+                        cornerRadius = 12.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
                     ) {
-                        Text(text = "CHANGE FILE")
+                        Text(text = "Change", maxLines = 1, softWrap = false)
                     }
 
                     TactileKeycapButton(
                         onClick = { onProceedToPlayback(selectedTrack) },
                         variant = TactileButtonVariant.PRIMARY,
+                        cornerRadius = 12.dp,
                         modifier = Modifier
-                            .weight(1.6f)
+                            .weight(1.5f)
+                            .height(48.dp)
                             .testTag("module_01_proceed_button")
                     ) {
-                        Text(text = "[ PROCEED TO PLAYBACK ]")
+                        Text(text = "Continue", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -411,9 +439,6 @@ private fun DeviceAudioStorageModule(
     }
 }
 
-/**
- * Tactile metadata preview card showing embedded artwork, title, artist, and acoustic telemetry.
- */
 @Composable
 private fun TrackMetadataCard(
     track: AudioTrackInfo,
@@ -421,6 +446,7 @@ private fun TrackMetadataCard(
 ) {
     RecessedPanel(
         modifier = modifier.fillMaxWidth(),
+        cornerRadius = 12.dp,
         contentPadding = PaddingValues(12.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -429,69 +455,65 @@ private fun TrackMetadataCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Artwork Box (or tactile fallback badge)
                 val artworkBitmap = remember(track.artworkBytes) {
                     track.artworkBytes?.let { bytes ->
-                        try {
+                        runCatching {
                             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                        } catch (_: Throwable) {
-                            null
-                        }
+                        }.getOrNull()
                     }
                 }
 
                 if (artworkBitmap != null) {
                     Image(
                         bitmap = artworkBitmap,
-                        contentDescription = "Embedded Track Artwork",
+                        contentDescription = "Album artwork",
                         modifier = Modifier
-                            .size(60.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .border(1.dp, BorderMilled, RoundedCornerShape(4.dp)),
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(1.dp, BorderMilled, RoundedCornerShape(8.dp)),
                         contentScale = ContentScale.Crop
                     )
                 } else {
                     Box(
                         modifier = Modifier
-                            .size(60.dp)
-                            .background(SurfaceElevated, RoundedCornerShape(4.dp))
-                            .border(1.dp, BorderMilled, RoundedCornerShape(4.dp)),
+                            .size(58.dp)
+                            .background(SurfaceElevated, RoundedCornerShape(8.dp))
+                            .border(1.dp, BorderMilled, RoundedCornerShape(8.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = track.formatBadge,
-                            style = RoomBeatTheme.typography.codeMd,
+                            text = "♫",
+                            fontSize = 22.sp,
                             color = SignalOrange,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
 
-                // Track Title & Artist
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
                         text = track.displayName,
-                        style = RoomBeatTheme.typography.headingMd,
+                        style = RoomBeatTheme.typography.headingMd.copy(fontSize = 16.sp),
                         color = TextBone,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-
                     Text(
-                        text = track.artist ?: "Unknown Artist",
-                        style = RoomBeatTheme.typography.bodyMd,
+                        text = track.artist ?: "Unknown artist",
+                        fontFamily = GeneralSansFontFamily,
+                        fontSize = 13.sp,
                         color = TextMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-
                     if (!track.album.isNullOrBlank()) {
                         Text(
                             text = track.album,
-                            style = RoomBeatTheme.typography.labelSm,
+                            fontFamily = GeneralSansFontFamily,
+                            fontSize = 12.sp,
                             color = TextDim,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -500,82 +522,63 @@ private fun TrackMetadataCard(
                 }
             }
 
-            // Acoustic Telemetry Strip
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                HardwareTagBadge(
-                    label = track.formatBadge,
-                    highlight = true
-                )
-
-                HardwareTagBadge(
-                    label = track.formattedDuration
-                )
-
-                HardwareTagBadge(
-                    label = track.formattedSampleRate
-                )
-
-                HardwareTagBadge(
-                    label = track.formattedChannels
-                )
-
+                InfoChip(label = track.formatBadge, highlight = true)
+                InfoChip(label = track.formattedDuration)
                 if (track.fileSizeBytes > 0) {
-                    HardwareTagBadge(
-                        label = track.formattedFileSize
-                    )
+                    InfoChip(label = track.formattedFileSize)
                 }
             }
         }
     }
 }
 
-/**
- * Compact hardware parameter chip tag.
- */
 @Composable
-private fun HardwareTagBadge(
+private fun InfoChip(
     label: String,
-    modifier: Modifier = Modifier,
     highlight: Boolean = false
 ) {
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(3.dp),
-        color = if (highlight) SignalOrange.copy(alpha = 0.15f) else SurfaceElevated,
-        border = BorderStroke(1.dp, if (highlight) SignalOrange else BorderMilled)
+        shape = RoundedCornerShape(6.dp),
+        color = if (highlight) SignalOrange.copy(alpha = 0.14f) else SurfaceElevated,
+        border = BorderStroke(1.dp, if (highlight) SignalOrange.copy(alpha = 0.5f) else BorderMilled)
     ) {
         Text(
             text = label,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            style = RoomBeatTheme.typography.codeXs,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            fontFamily = GeneralSansFontFamily,
+            fontSize = 11.sp,
             color = if (highlight) SignalOrange else TextBone,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.SemiBold
         )
     }
 }
 
-/**
- * Module 02: [ SYSTEM APP CAPTURE ] (Standby - Phase v0.6)
- */
 @Composable
-private fun SystemAppCaptureModule(modifier: Modifier = Modifier) {
+private fun OtherAppsCard(
+    isCaptureActive: Boolean,
+    statusMessage: String?,
+    hasMediaApps: Boolean,
+    onStartCapture: () -> Unit,
+    onStopCapture: (() -> Unit)?,
+    onContinue: (() -> Unit)?,
+    onOpenApps: () -> Unit
+) {
     Surface(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
-            .testTag("module_02_card")
-            .alpha(0.6f),
-        shape = RoundedCornerShape(8.dp),
+            .testTag("module_02_card"),
+        shape = RoundedCornerShape(16.dp),
         color = SurfacePanel,
-        border = BorderStroke(1.dp, BorderMilled)
+        border = BorderStroke(1.dp, if (isCaptureActive) SyncGreen else BorderMilled)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -583,99 +586,124 @@ private fun SystemAppCaptureModule(modifier: Modifier = Modifier) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "02 / 03",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = TextDim
-                    )
-                    Text(
-                        text = "SYSTEM APP CAPTURE",
-                        style = RoomBeatTheme.typography.labelSm,
-                        color = TextBone,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
+                Text(
+                    text = "Other Apps",
+                    style = RoomBeatTheme.typography.headingMd,
+                    color = TextBone
+                )
                 StatusBeacon(
-                    status = BeaconStatus.IDLE,
-                    label = "STANDBY"
+                    status = if (isCaptureActive) BeaconStatus.LOCKED else BeaconStatus.IDLE,
+                    label = if (isCaptureActive) "Sharing" else "Ready",
+                    size = 7.dp
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(BorderMilled)
-            )
-
             Text(
-                text = "Internal audio stream capture from YouTube, SoundCloud, or media apps via AudioPlaybackCaptureConfiguration & MediaProjection.",
-                style = RoomBeatTheme.typography.bodyMd,
+                text = "Share audio playing in YouTube, SoundCloud, VLC, and other music apps.",
+                fontFamily = GeneralSansFontFamily,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
                 color = TextMuted
             )
 
-            RecessedPanel(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(10.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "CAPTURE ENGINE: AudioRecord (48kHz Stereo PCM)",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = TextDim
-                    )
-                    Text(
-                        text = "STANDBY STATUS: SCHEDULED FOR SUB-PHASE v0.6",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = SyncAmber
-                    )
-                }
+            if (!statusMessage.isNullOrBlank()) {
+                Text(
+                    text = statusMessage,
+                    fontFamily = GeneralSansFontFamily,
+                    fontSize = 12.sp,
+                    color = if (isCaptureActive) SyncGreen else SyncAmber
+                )
             }
 
-            TactileKeycapButton(
-                onClick = {},
-                enabled = false,
-                variant = TactileButtonVariant.SURFACE,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(text = "[ STANDBY · PHASE v0.6 ]")
+            if (isCaptureActive) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onStopCapture != null) {
+                        TactileKeycapButton(
+                            onClick = onStopCapture,
+                            variant = TactileButtonVariant.DESTRUCTIVE,
+                            cornerRadius = 12.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text("Stop", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    if (hasMediaApps) {
+                        TactileKeycapButton(
+                            onClick = onOpenApps,
+                            variant = TactileButtonVariant.SURFACE,
+                            cornerRadius = 12.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text("Open App", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    if (onContinue != null) {
+                        TactileKeycapButton(
+                            onClick = onContinue,
+                            variant = TactileButtonVariant.PRIMARY,
+                            cornerRadius = 12.dp,
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .height(48.dp)
+                        ) {
+                            Text("Continue", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            } else {
+                TactileKeycapButton(
+                    onClick = onStartCapture,
+                    variant = TactileButtonVariant.SURFACE,
+                    cornerRadius = 12.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                ) {
+                    Text("Share App Audio", maxLines = 1, softWrap = false)
+                }
             }
         }
     }
 }
 
-/**
- * Module 03: [ SPOTIFY APP REMOTE ] (Active - Phase v0.7)
- */
 @Composable
-private fun SpotifyAppRemoteModule(
+private fun SpotifyCard(
     authState: SpotifyAuthState,
+    isConfigured: Boolean,
     onConnectSpotify: () -> Unit,
     onProceedToSpotify: () -> Unit,
-    onShowGuidance: (SpotifyAuthState.Error) -> Unit,
-    modifier: Modifier = Modifier
+    onShowGuidance: (SpotifyAuthState.Error) -> Unit
 ) {
     val isConnected = authState.isConnected
     val isConnecting = authState.isConnecting
     val isError = authState.isError
 
     Surface(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .testTag("module_03_card"),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(16.dp),
         color = SurfacePanel,
-        border = BorderStroke(1.dp, if (isConnected) SpotifyGreen else if (isConnecting) BorderActive else BorderMilled)
+        border = BorderStroke(
+            1.dp,
+            when {
+                isConnected -> SpotifyGreen
+                isConnecting -> BorderActive
+                else -> BorderMilled
+            }
+        )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -683,90 +711,67 @@ private fun SpotifyAppRemoteModule(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "03 / 03",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = TextDim
-                    )
-                    Text(
-                        text = "SPOTIFY APP REMOTE",
-                        style = RoomBeatTheme.typography.labelSm,
-                        color = TextBone,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
+                Text(
+                    text = "Spotify",
+                    style = RoomBeatTheme.typography.headingMd,
+                    color = TextBone
+                )
                 StatusBeacon(
                     status = when {
+                        !isConfigured -> BeaconStatus.IDLE
                         isConnected -> BeaconStatus.LOCKED
                         isConnecting -> BeaconStatus.CALIBRATING
                         isError -> BeaconStatus.ERROR
                         else -> BeaconStatus.IDLE
                     },
                     label = when {
-                        isConnected -> "PRE-WARMED"
-                        isConnecting -> "WARMING..."
-                        isError -> "FAULT"
-                        else -> "READY"
-                    }
+                        !isConfigured -> "Setup needed"
+                        isConnected -> "Connected"
+                        isConnecting -> "Connecting…"
+                        isError -> "Needs help"
+                        else -> "Ready"
+                    },
+                    size = 7.dp
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(BorderMilled)
-            )
-
             Text(
-                text = "Synchronized Spotify playback via App Remote SDK IPC connection. Pre-warms session handshake to eliminate cold-start latency.",
-                style = RoomBeatTheme.typography.bodyMd,
+                text = if (isConfigured) {
+                    "Play Spotify tracks together with synced controls across every phone."
+                } else {
+                    "Direct Spotify control isn't set up in this build yet. You can still share Spotify audio using Other Apps above."
+                },
+                fontFamily = GeneralSansFontFamily,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
                 color = TextMuted
             )
 
-            RecessedPanel(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(10.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "SYNC PROTOCOL: SPOTIFY_CMD & SPOTIFY_WARM (§10)",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = TextDim
-                    )
-                    Text(
-                        text = when (authState) {
-                            is SpotifyAuthState.Connected -> "IPC STATUS: PRE-WARMED · READY FOR CALIBRATION / SYNC"
-                            is SpotifyAuthState.Connecting -> "IPC STATUS: CONNECTING & AUTHENTICATING..."
-                            is SpotifyAuthState.Error -> "IPC ERROR: ${authState.errorType.name} · TAP TO VIEW DETAILS"
-                            is SpotifyAuthState.Disconnected -> "IPC STATUS: DISCONNECTED · READY TO PRE-WARM"
-                        },
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = when (authState) {
-                            is SpotifyAuthState.Connected -> SpotifyGreen
-                            is SpotifyAuthState.Connecting -> SyncAmber
-                            is SpotifyAuthState.Error -> SyncAmber
-                            is SpotifyAuthState.Disconnected -> TextDim
-                        }
-                    )
-                }
-            }
-
             when {
+                !isConfigured -> {
+                    TactileKeycapButton(
+                        onClick = {},
+                        enabled = false,
+                        variant = TactileButtonVariant.SURFACE,
+                        cornerRadius = 12.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Text("Use Other Apps for Spotify", maxLines = 1, softWrap = false)
+                    }
+                }
                 isConnected -> {
                     TactileKeycapButton(
                         onClick = onProceedToSpotify,
                         variant = TactileButtonVariant.PRIMARY,
+                        cornerRadius = 12.dp,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(50.dp)
                             .testTag("module_03_proceed_button")
                     ) {
-                        Text(text = "[ PROCEED WITH SPOTIFY (MODULE 03) ]")
+                        Text("Continue with Spotify", maxLines = 1, softWrap = false)
                     }
                 }
                 isConnecting -> {
@@ -774,33 +779,38 @@ private fun SpotifyAppRemoteModule(
                         onClick = {},
                         enabled = false,
                         variant = TactileButtonVariant.SURFACE,
+                        cornerRadius = 12.dp,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(50.dp)
                             .testTag("module_03_warming_button")
                     ) {
-                        Text(text = "PRE-WARMING IPC CONNECTION...")
+                        Text("Connecting to Spotify…", maxLines = 1, softWrap = false)
                     }
                 }
                 isError -> {
                     TactileKeycapButton(
                         onClick = { onShowGuidance(authState as SpotifyAuthState.Error) },
                         variant = TactileButtonVariant.SURFACE,
+                        cornerRadius = 12.dp,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(50.dp)
                             .testTag("module_03_error_button")
                     ) {
-                        Text(text = "[ VIEW GUIDANCE / RETRY ]")
+                        Text("Fix Spotify Connection", maxLines = 1, softWrap = false)
                     }
                 }
                 else -> {
                     TactileKeycapButton(
                         onClick = onConnectSpotify,
-                        variant = TactileButtonVariant.PRIMARY,
+                        variant = TactileButtonVariant.SURFACE,
+                        cornerRadius = 12.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("module_03_connect_button")
+                            .height(50.dp)
                     ) {
-                        Text(text = "[ CONNECT & PRE-WARM SPOTIFY ]")
+                        Text("Connect Spotify", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -808,39 +818,14 @@ private fun SpotifyAppRemoteModule(
     }
 }
 
-// ---------------- Previews ----------------
-
-@Preview(name = "Source Method Screen - Idle State", showBackground = true, widthDp = 390, heightDp = 844)
+@Preview(name = "Choose Music", showBackground = true, backgroundColor = 0xFF0B0C0E)
 @Composable
-fun SourceMethodScreenIdlePreview() {
+private fun SourceMethodScreenPreview() {
     RoomBeatTheme {
         SourceMethodContent(
             selectedTrack = null,
             isExtracting = false,
-            onNavigateBack = {},
-            onLaunchFilePicker = {},
-            onProceedToPlayback = {}
-        )
-    }
-}
-
-@Preview(name = "Source Method Screen - Track Loaded", showBackground = true, widthDp = 390, heightDp = 844)
-@Composable
-fun SourceMethodScreenLoadedPreview() {
-    RoomBeatTheme {
-        SourceMethodContent(
-            selectedTrack = AudioTrackInfo(
-                uri = "content://com.android.providers.media.documents/document/audio%3A1042",
-                title = "Resonance Horizon",
-                artist = "Modeselektor",
-                album = "Extended Play Vol. 4",
-                durationMs = 234000L,
-                sampleRate = 48000,
-                channelCount = 2,
-                mimeType = "audio/flac",
-                fileSizeBytes = 28450123L
-            ),
-            isExtracting = false,
+            isSpotifyConfigured = false,
             onNavigateBack = {},
             onLaunchFilePicker = {},
             onProceedToPlayback = {}

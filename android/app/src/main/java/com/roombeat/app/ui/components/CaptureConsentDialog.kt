@@ -5,7 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -15,22 +15,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import com.roombeat.app.ui.theme.BorderActive
 import com.roombeat.app.ui.theme.BorderMilled
+import com.roombeat.app.ui.theme.GeneralSansFontFamily
 import com.roombeat.app.ui.theme.RoomBeatTheme
 import com.roombeat.app.ui.theme.SurfacePanel
-import com.roombeat.app.ui.theme.SyncAmber
 import com.roombeat.app.ui.theme.SyncGreen
 import com.roombeat.app.ui.theme.SyncRed
 import com.roombeat.app.ui.theme.TextBone
@@ -40,21 +40,12 @@ import com.roombeat.app.ui.theme.TextMuted
  * Operating mode for [CaptureConsentDialog].
  */
 enum class CaptureConsentDialogMode {
-    /**
-     * Pre-capture explanation mode before opening the Android system MediaProjection dialog.
-     * Explains the API 34+ requirement that consent is per-session and non-reusable.
-     */
     EXPLANATION,
-
-    /**
-     * Recovery mode shown when the user cancels or denies the system consent dialog.
-     * Provides clear context on why capture failed and actionable recovery options (retry or cancel).
-     */
     REJECTED
 }
 
 /**
- * State holder for managing [CaptureConsentDialog] visibility and active operating mode.
+ * State holder for managing [CaptureConsentDialog] visibility and mode.
  */
 class CaptureConsentDialogState(
     initialOpen: Boolean = false,
@@ -78,9 +69,6 @@ class CaptureConsentDialogState(
     }
 }
 
-/**
- * Creates and remembers a [CaptureConsentDialogState] instance across recompositions.
- */
 @Composable
 fun rememberCaptureConsentDialogState(
     initialOpen: Boolean = false,
@@ -90,14 +78,7 @@ fun rememberCaptureConsentDialogState(
 }
 
 /**
- * Tactile Acoustic Industrial modal dialog explaining Android's MediaProjection consent requirements.
- *
- * Requirements:
- * - Conforms strictly to the "Tactile Acoustic Industrial" design system (#0B0C0E chassis, #13151A surface,
- *   #262A35 milled borders, #FF5500 Signal Orange triggers, #FFB800 Amber / #FF334B Red beacons).
- * - Informs the user that Android 14+ (API 34+) requires confirming the capture consent dialog
- *   for each new streaming session (non-reusable tokens).
- * - Provides graceful rejection handling with clear actionable recovery options.
+ * Friendly explanation dialog shown before Android asks to share audio from other apps.
  */
 @Composable
 fun CaptureConsentDialog(
@@ -112,7 +93,7 @@ fun CaptureConsentDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(16.dp),
             color = SurfacePanel,
             border = BorderStroke(1.dp, if (mode == CaptureConsentDialogMode.REJECTED) SyncRed else BorderActive),
             modifier = modifier
@@ -124,33 +105,20 @@ fun CaptureConsentDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
+                    .padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Header: Modal Title & Diagnostic Beacon
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (mode == CaptureConsentDialogMode.EXPLANATION) {
-                            "SYSTEM AUDIO CAPTURE"
-                        } else {
-                            "AUTHORIZATION DENIED"
-                        },
-                        style = RoomBeatTheme.typography.headingMd,
-                        color = TextBone,
-                        modifier = Modifier.testTag("capture_consent_title")
-                    )
+                Text(
+                    text = if (mode == CaptureConsentDialogMode.EXPLANATION) {
+                        "Share audio from other apps"
+                    } else {
+                        "Permission needed"
+                    },
+                    style = RoomBeatTheme.typography.headingMd.copy(fontSize = 20.sp),
+                    color = TextBone,
+                    modifier = Modifier.testTag("capture_consent_title")
+                )
 
-                    StatusBeacon(
-                        status = if (mode == CaptureConsentDialogMode.EXPLANATION) BeaconStatus.WARNING else BeaconStatus.ERROR,
-                        label = if (mode == CaptureConsentDialogMode.EXPLANATION) "API 34+" else "REJECTED"
-                    )
-                }
-
-                // Milled Seam Divider
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -158,126 +126,132 @@ fun CaptureConsentDialog(
                         .background(BorderMilled)
                 )
 
-                // Body Description & Technical Inset
                 if (mode == CaptureConsentDialogMode.EXPLANATION) {
                     Text(
-                        text = "RoomBeat captures internal playback audio from streaming apps (such as YouTube, VLC, or SoundCloud) and broadcasts it synchronously across all participating phones via UDP multicast.",
-                        style = RoomBeatTheme.typography.bodyMd,
+                        text = "RoomBeat can play sound from apps like YouTube, SoundCloud, or VLC on every phone in your room.",
+                        fontFamily = GeneralSansFontFamily,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
                         color = TextMuted,
                         modifier = Modifier.testTag("capture_consent_explanation_text")
                     )
 
-                    // Technical Recessed Panel: Android 14+ Lifecycle
                     RecessedPanel(
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 12.dp
                     ) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.testTag("capture_consent_technical_note")
                         ) {
                             Text(
-                                text = "[ ANDROID 14+ SECURITY LIFECYCLE ]",
-                                style = RoomBeatTheme.typography.codeXs,
-                                color = SyncAmber,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Under Android 14+ security policies, system capture tokens are single-use and cannot be cached. Android requires confirming the capture consent dialog for each new streaming session.",
-                                style = RoomBeatTheme.typography.codeXs,
-                                color = TextMuted
-                            )
-                            Text(
-                                text = "PRIVACY SAFEGUARD: Only audio playback is captured. Screen display, camera, microphone, and personal notifications are NEVER recorded or transmitted.",
-                                style = RoomBeatTheme.typography.codeXs,
+                                text = "Privacy promise",
+                                fontFamily = GeneralSansFontFamily,
+                                fontSize = 13.sp,
                                 color = SyncGreen,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Android will ask for permission each time you start sharing. RoomBeat only shares music audio — never your screen, camera, microphone, or messages.",
+                                fontFamily = GeneralSansFontFamily,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                color = TextMuted
                             )
                         }
                     }
                 } else {
-                    // REJECTED mode
                     Text(
-                        text = "The Android system capture prompt was dismissed or denied. RoomBeat cannot ingest or broadcast internal application audio without this system authorization.",
-                        style = RoomBeatTheme.typography.bodyMd,
+                        text = "RoomBeat needs Android's audio sharing permission to stream sound from other apps.",
+                        fontFamily = GeneralSansFontFamily,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
                         color = TextMuted,
                         modifier = Modifier.testTag("capture_consent_explanation_text")
                     )
 
                     RecessedPanel(
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 12.dp
                     ) {
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.testTag("capture_consent_technical_note")
                         ) {
                             Text(
-                                text = "[ RECOVERY OPTIONS ]",
-                                style = RoomBeatTheme.typography.codeXs,
-                                color = SyncRed,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "1. Tap 'RETRY AUTHORIZATION' to reopen Android's capture dialog and select 'Start now'.",
-                                style = RoomBeatTheme.typography.codeXs,
+                                text = "You can try again and tap Allow, or pick songs from Local Music instead.",
+                                fontFamily = GeneralSansFontFamily,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
                                 color = TextBone
-                            )
-                            Text(
-                                text = "2. Alternatively, switch to local audio storage (Module 01) if you prefer streaming offline music files.",
-                                style = RoomBeatTheme.typography.codeXs,
-                                color = TextMuted
                             )
                         }
                     }
                 }
 
-                // Action Buttons
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     TactileKeycapButton(
-                        text = if (mode == CaptureConsentDialogMode.EXPLANATION) {
-                            "[ PROCEED TO SYSTEM PROMPT ]"
-                        } else {
-                            "[ RETRY AUTHORIZATION ]"
-                        },
                         onClick = onConfirm,
                         variant = TactileButtonVariant.PRIMARY,
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(48.dp)
                             .testTag("capture_consent_confirm_button")
-                    )
-
-                    if (mode == CaptureConsentDialogMode.REJECTED && onSwitchToLocalPlayback != null) {
-                        TactileKeycapButton(
-                            text = "[ USE LOCAL STORAGE (MODULE 01) ]",
-                            onClick = onSwitchToLocalPlayback,
-                            variant = TactileButtonVariant.SURFACE,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("capture_consent_switch_storage_button")
+                    ) {
+                        Text(
+                            text = if (mode == CaptureConsentDialogMode.EXPLANATION) "Continue" else "Try Again",
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
+                    if (mode == CaptureConsentDialogMode.REJECTED && onSwitchToLocalPlayback != null) {
+                        TactileKeycapButton(
+                            onClick = onSwitchToLocalPlayback,
+                            variant = TactileButtonVariant.SURFACE,
+                            cornerRadius = 12.dp,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("capture_consent_switch_storage_button")
+                        ) {
+                            Text(
+                                text = "Use Local Music Instead",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
                     TactileKeycapButton(
-                        text = "[ CANCEL ]",
                         onClick = onDismiss,
                         variant = TactileButtonVariant.SURFACE,
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(48.dp)
                             .testTag("capture_consent_cancel_button")
-                    )
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-// ==========================================
-// Previews
-// ==========================================
-
-@Preview(name = "Capture Consent Dialog - Explanation", showBackground = true, backgroundColor = 0xFF0B0C0E)
+@Preview(name = "Other Apps Consent", showBackground = true, backgroundColor = 0xFF0B0C0E)
 @Composable
 fun CaptureConsentDialogExplanationPreview() {
     RoomBeatTheme {
@@ -287,22 +261,6 @@ fun CaptureConsentDialogExplanationPreview() {
                 mode = CaptureConsentDialogMode.EXPLANATION,
                 onConfirm = {},
                 onDismiss = {}
-            )
-        }
-    }
-}
-
-@Preview(name = "Capture Consent Dialog - Rejected", showBackground = true, backgroundColor = 0xFF0B0C0E)
-@Composable
-fun CaptureConsentDialogRejectedPreview() {
-    RoomBeatTheme {
-        Box(modifier = Modifier.padding(16.dp)) {
-            CaptureConsentDialog(
-                isOpen = true,
-                mode = CaptureConsentDialogMode.REJECTED,
-                onConfirm = {},
-                onDismiss = {},
-                onSwitchToLocalPlayback = {}
             )
         }
     }

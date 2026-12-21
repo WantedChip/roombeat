@@ -1,6 +1,5 @@
 package com.roombeat.app.ui.components
 
-import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -16,13 +15,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,18 +38,20 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.roombeat.app.source.capture.InstalledMediaApp
 import com.roombeat.app.source.capture.InstalledMediaAppScanner
 import com.roombeat.app.source.capture.MediaAppCategory
-import com.roombeat.app.ui.theme.BorderActive
 import com.roombeat.app.ui.theme.BorderMilled
 import com.roombeat.app.ui.theme.ChassisBase
+import com.roombeat.app.ui.theme.GeneralSansFontFamily
+import com.roombeat.app.ui.theme.RoomBeatTheme
 import com.roombeat.app.ui.theme.SignalOrange
-import com.roombeat.app.ui.theme.SurfaceElevated
 import com.roombeat.app.ui.theme.SurfacePanel
 import com.roombeat.app.ui.theme.SurfaceRecessed
 import com.roombeat.app.ui.theme.SyncAmber
@@ -92,9 +91,6 @@ class QuickLaunchDrawerState(
     }
 }
 
-/**
- * Creates and remembers a [QuickLaunchDrawerState] instance.
- */
 @Composable
 fun rememberQuickLaunchDrawerState(
     initialOpen: Boolean = false,
@@ -109,10 +105,6 @@ fun rememberQuickLaunchDrawerState(
     return state
 }
 
-/**
- * Converts an Android [Drawable] to a Compose [ImageBitmap] safely.
- * Returns null if running in headless JVM or conversion fails.
- */
 fun safeDrawableToImageBitmap(drawable: Drawable?): ImageBitmap? {
     if (drawable == null) return null
     return try {
@@ -135,16 +127,7 @@ fun safeDrawableToImageBitmap(drawable: Drawable?): ImageBitmap? {
 }
 
 /**
- * Tactile Acoustic Industrial bottom sheet drawer presenting installed media players
- * (YouTube, VLC, SoundCloud, Spotify, local players) for quick-launch audio capture streaming.
- *
- * Requirements:
- * - Machined dark chassis (#0B0C0E), module surface (#13151A), milled borders (#262A35),
- *   Signal Orange action triggers (#FF5500), Cabinet Grotesk / General Sans / JetBrains Mono typography.
- * - Displays installed media apps in tactile tiles with icons and titles.
- * - Handles intent launching (`context.startActivity(launchIntent)`), keeping RoomBeat capture service
- *   running in the background.
- * - Displays empty state when no third-party media players are detected, with fallback to Local Storage.
+ * Bottom sheet showing installed music and video apps to launch while sharing audio.
  */
 @Composable
 fun QuickLaunchDrawer(
@@ -170,7 +153,6 @@ fun QuickLaunchDrawer(
             dismissOnClickOutside = true
         )
     ) {
-        // Scrim background
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -179,23 +161,21 @@ fun QuickLaunchDrawer(
                 .testTag("quick_launch_drawer_scrim"),
             contentAlignment = Alignment.BottomCenter
         ) {
-            // Drawer Panel Container
             Surface(
                 modifier = modifier
                     .fillMaxWidth()
-                    .clickable(enabled = false) {} // Prevent click-through to scrim
+                    .clickable(enabled = false) {}
                     .testTag("quick_launch_drawer"),
-                shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                 color = ChassisBase,
                 border = BorderStroke(1.dp, BorderMilled)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Drag Handle / Milled Seam
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
@@ -203,7 +183,6 @@ fun QuickLaunchDrawer(
                             .background(BorderMilled, RoundedCornerShape(2.dp))
                     )
 
-                    // Header Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -211,45 +190,49 @@ fun QuickLaunchDrawer(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            StatusBeacon(status = if (isCaptureActive) BeaconStatus.LOCKED else BeaconStatus.IDLE)
+                            StatusBeacon(
+                                status = if (isCaptureActive) BeaconStatus.LOCKED else BeaconStatus.IDLE,
+                                size = 8.dp
+                            )
                             Column {
                                 Text(
-                                    text = "MEDIA PLAYER RACK",
+                                    text = "Open a Music App",
                                     color = TextBone,
-                                    fontWeight = FontWeight.Bold,
-                                    style = androidx.compose.material3.MaterialTheme.typography.titleMedium
+                                    style = RoomBeatTheme.typography.headingMd.copy(fontSize = 18.sp),
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     text = if (isCaptureActive) {
-                                        "CAPTURE ENGINE // ACTIVE IN BACKGROUND"
+                                        "Sharing audio in the background"
                                     } else {
-                                        "SELECT SOURCE // CAPTURE STANDBY"
+                                        "Pick an app to play music from"
                                     },
-                                    color = if (isCaptureActive) SyncGreen else TextMuted,
-                                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall
+                                    fontFamily = GeneralSansFontFamily,
+                                    fontSize = 12.sp,
+                                    color = if (isCaptureActive) SyncGreen else TextMuted
                                 )
                             }
                         }
 
-                        // Close button
                         TactileKeycapButton(
                             onClick = onDismiss,
                             variant = TactileButtonVariant.SURFACE,
+                            cornerRadius = 10.dp,
                             modifier = Modifier.testTag("quick_launch_close_btn"),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Text(
-                                text = "ESC",
-                                color = TextDim,
-                                fontWeight = FontWeight.Bold,
-                                style = androidx.compose.material3.MaterialTheme.typography.labelSmall
+                                text = "Close",
+                                color = TextMuted,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
 
-                    // Milled divider
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -257,7 +240,6 @@ fun QuickLaunchDrawer(
                             .background(BorderMilled)
                     )
 
-                    // Content: Empty State or App List
                     if (apps.isEmpty()) {
                         QuickLaunchEmptyState(
                             onRescan = onRescan,
@@ -293,29 +275,17 @@ fun QuickLaunchDrawer(
                         }
                     }
 
-                    // Background Service Persistent HUD Telemetry Footer
                     RecessedPanel(
                         modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        cornerRadius = 10.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "DAEMON:",
-                                color = SignalOrange,
-                                fontWeight = FontWeight.Bold,
-                                style = androidx.compose.material3.MaterialTheme.typography.labelSmall
-                            )
-                            Text(
-                                text = "RoomBeat capture service persists in background. Tap notification to return.",
-                                color = TextMuted,
-                                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = "RoomBeat keeps sharing while you use other apps. Tap its notification to come back.",
+                            fontFamily = GeneralSansFontFamily,
+                            fontSize = 12.sp,
+                            color = TextMuted
+                        )
                     }
                 }
             }
@@ -323,9 +293,6 @@ fun QuickLaunchDrawer(
     }
 }
 
-/**
- * Single tactile tile representing an installed media player.
- */
 @Composable
 fun MediaAppTile(
     app: InstalledMediaApp,
@@ -338,7 +305,7 @@ fun MediaAppTile(
         modifier = modifier
             .fillMaxWidth()
             .testTag("quick_launch_tile_${app.packageName}"),
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(12.dp),
         color = SurfacePanel,
         border = BorderStroke(1.dp, BorderMilled),
         onClick = onClick
@@ -346,16 +313,15 @@ fun MediaAppTile(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
+                .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // App Icon or Monogram Box
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .background(SurfaceRecessed, RoundedCornerShape(4.dp))
-                    .padding(2.dp),
+                    .size(42.dp)
+                    .background(SurfaceRecessed, RoundedCornerShape(8.dp))
+                    .padding(3.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (iconBitmap != null) {
@@ -365,23 +331,21 @@ fun MediaAppTile(
                         modifier = Modifier.size(36.dp)
                     )
                 } else {
-                    // Tactile Monogram
                     val monogram = when (app.category) {
-                        MediaAppCategory.AUDIO -> "AU"
-                        MediaAppCategory.VIDEO -> "VD"
-                        MediaAppCategory.STREAMING -> "ST"
-                        MediaAppCategory.OTHER -> "MP"
+                        MediaAppCategory.AUDIO -> "♫"
+                        MediaAppCategory.VIDEO -> "▶"
+                        MediaAppCategory.STREAMING -> "♪"
+                        MediaAppCategory.OTHER -> "•"
                     }
                     Text(
                         text = monogram,
                         color = SignalOrange,
                         fontWeight = FontWeight.Bold,
-                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall
+                        fontSize = 18.sp
                     )
                 }
             }
 
-            // App Name & Details
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -389,45 +353,50 @@ fun MediaAppTile(
                 Text(
                     text = app.appName,
                     color = TextBone,
-                    fontWeight = FontWeight.Bold,
+                    fontFamily = GeneralSansFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium
+                    overflow = TextOverflow.Ellipsis
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = app.category.name,
+                        text = when (app.category) {
+                            MediaAppCategory.AUDIO -> "Music"
+                            MediaAppCategory.VIDEO -> "Video"
+                            MediaAppCategory.STREAMING -> "Streaming"
+                            MediaAppCategory.OTHER -> "Media"
+                        },
                         color = TextDim,
-                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall
+                        fontFamily = GeneralSansFontFamily,
+                        fontSize = 12.sp
                     )
                     if (app.isKnownOptOutApp) {
                         Text(
-                            text = "OPT-OUT WARN",
+                            text = "May block sharing",
                             color = SyncAmber,
-                            fontWeight = FontWeight.Bold,
-                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall
+                            fontFamily = GeneralSansFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp
                         )
                     }
                 }
             }
 
-            // Tactile Trigger Arrow
             Text(
-                text = "LAUNCH >",
+                text = "Open",
                 color = SignalOrange,
-                fontWeight = FontWeight.Bold,
-                style = androidx.compose.material3.MaterialTheme.typography.labelSmall
+                fontFamily = GeneralSansFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp
             )
         }
     }
 }
 
-/**
- * Empty state displayed when no third-party media players are discovered.
- */
 @Composable
 fun QuickLaunchEmptyState(
     onRescan: (() -> Unit)?,
@@ -438,7 +407,7 @@ fun QuickLaunchEmptyState(
         modifier = modifier
             .fillMaxWidth()
             .testTag("quick_launch_empty_state"),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(14.dp),
         color = SurfaceRecessed,
         border = BorderStroke(1.dp, BorderMilled)
     ) {
@@ -449,16 +418,18 @@ fun QuickLaunchEmptyState(
         ) {
             StatusBeacon(status = BeaconStatus.WARNING)
             Text(
-                text = "NO MEDIA PLAYERS DETECTED",
+                text = "No music apps found",
                 color = TextBone,
-                fontWeight = FontWeight.Bold,
-                style = androidx.compose.material3.MaterialTheme.typography.titleSmall
+                style = RoomBeatTheme.typography.headingMd.copy(fontSize = 17.sp),
+                fontWeight = FontWeight.Bold
             )
             Text(
-                text = "No compatible media player applications (YouTube, Spotify, VLC, SoundCloud) were detected on this device.\n\n" +
-                        "Install a player or switch directly to Local Storage Audio (Module 01) to stream files.",
+                text = "Install a music or video app like YouTube, SoundCloud, or VLC — or play songs saved on your phone.",
                 color = TextMuted,
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall
+                fontFamily = GeneralSansFontFamily,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                textAlign = TextAlign.Center
             )
 
             Row(
@@ -469,11 +440,13 @@ fun QuickLaunchEmptyState(
                     TactileKeycapButton(
                         onClick = onRescan,
                         variant = TactileButtonVariant.SURFACE,
+                        cornerRadius = 10.dp,
                         modifier = Modifier
                             .weight(1f)
+                            .height(48.dp)
                             .testTag("quick_launch_rescan_btn")
                     ) {
-                        Text(text = "RESCAN")
+                        Text(text = "Check Again", maxLines = 1, softWrap = false)
                     }
                 }
 
@@ -481,11 +454,13 @@ fun QuickLaunchEmptyState(
                     TactileKeycapButton(
                         onClick = onNavigateToLocalStorage,
                         variant = TactileButtonVariant.PRIMARY,
+                        cornerRadius = 10.dp,
                         modifier = Modifier
                             .weight(1f)
+                            .height(48.dp)
                             .testTag("quick_launch_local_storage_btn")
                     ) {
-                        Text(text = "LOCAL STORAGE")
+                        Text(text = "Local Music", maxLines = 1, softWrap = false)
                     }
                 }
             }

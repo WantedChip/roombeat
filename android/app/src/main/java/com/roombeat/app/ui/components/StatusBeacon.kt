@@ -41,13 +41,7 @@ enum class BeaconStatus {
 }
 
 /**
- * Precision telemetry status beacon adhering to the Tactile Acoustic Industrial design system.
- * Emits telemetry-driven light pulses:
- * - [BeaconStatus.LOCKED]: Subtle 1500ms phosphor green breathing pulse (0.75 to 1.0 alpha).
- * - [BeaconStatus.CALIBRATING]: Rapid 200ms calibration pulse.
- * - [BeaconStatus.WARNING]: Static amber warning state.
- * - [BeaconStatus.ERROR]: Static sync red error/drop state.
- * - [BeaconStatus.IDLE]: Muted dim state.
+ * Animated status indicator dot for RoomBeat cards and headers.
  */
 @Composable
 fun StatusBeacon(

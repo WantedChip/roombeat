@@ -28,7 +28,7 @@ val JetBrainsMonoFontFamily = FontFamily(
 )
 
 /**
- * RoomBeat typography tokens defined by the Tactile Acoustic Industrial design system.
+ * RoomBeat typography scale tokens.
  */
 @Immutable
 data class RoomBeatTypography(

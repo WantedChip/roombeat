@@ -3,14 +3,18 @@ package com.roombeat.app.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
@@ -19,30 +23,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.roombeat.app.ui.components.BeaconStatus
-import com.roombeat.app.ui.components.RecessedPanel
-import com.roombeat.app.ui.components.StatusBeacon
+import androidx.compose.ui.unit.sp
 import com.roombeat.app.ui.components.TactileButtonVariant
 import com.roombeat.app.ui.components.TactileKeycapButton
-import com.roombeat.app.ui.components.TelemetryReadout
-import com.roombeat.app.ui.components.TelemetrySize
 import com.roombeat.app.ui.theme.BorderActive
 import com.roombeat.app.ui.theme.BorderMilled
 import com.roombeat.app.ui.theme.ChassisBase
 import com.roombeat.app.ui.theme.RoomBeatTheme
+import com.roombeat.app.ui.theme.SignalOrange
+import com.roombeat.app.ui.theme.SurfaceElevated
 import com.roombeat.app.ui.theme.SurfacePanel
+import com.roombeat.app.ui.theme.SurfaceRecessed
 import com.roombeat.app.ui.theme.SyncGreen
 import com.roombeat.app.ui.theme.TextBone
 import com.roombeat.app.ui.theme.TextDim
 import com.roombeat.app.ui.theme.TextMuted
 
 /**
- * Mode Selection Screen (Flow 1 / Sub-phase v0.1.3).
- * Prominently presents the active local LAN/Hotspot audio engine (v1.0)
- * while clearly displaying the deferred WAN Relay module as coming beyond v1.
+ * Home screen letting the listener create a new room or join a nearby room
+ * on the same Wi-Fi network or mobile hotspot.
  */
 @Composable
 fun ModeSelectScreen(
@@ -56,114 +59,138 @@ fun ModeSelectScreen(
         modifier = modifier
             .fillMaxSize()
             .background(ChassisBase)
-            .padding(horizontal = 20.dp, vertical = 24.dp)
+            .padding(horizontal = 20.dp, vertical = 28.dp)
             .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // Top Bar / Telemetry Header
+        // Brand Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "ROOMBEAT",
+                    text = "RoomBeat",
                     style = RoomBeatTheme.typography.displayLg,
                     color = TextBone
                 )
                 Text(
-                    text = "[ v1.0-LAN ARCHITECTURE ]",
-                    style = RoomBeatTheme.typography.codeXs,
-                    color = TextDim
+                    text = "Sync music across phones nearby",
+                    style = RoomBeatTheme.typography.bodyMd,
+                    color = TextMuted
                 )
             }
 
-            StatusBeacon(
-                status = BeaconStatus.LOCKED,
-                label = "READY · 0.0ms"
-            )
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = SyncGreen.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, SyncGreen.copy(alpha = 0.35f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(SyncGreen)
+                    )
+                    Text(
+                        text = "Ready",
+                        style = RoomBeatTheme.typography.labelSm,
+                        color = SyncGreen,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        // Active Card: LAN / HOTSPOT MODE (ACTIVE v1)
+        // Primary Action Card: Local Wi-Fi or Hotspot
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(16.dp),
             color = SurfacePanel,
             border = BorderStroke(1.dp, BorderActive)
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SignalOrange.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, SignalOrange.copy(alpha = 0.35f))
                 ) {
                     Text(
-                        text = "[ ACTIVE v1.0 ]",
+                        text = "Nearby Listening",
                         style = RoomBeatTheme.typography.labelSm,
-                        color = SyncGreen,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    TelemetryReadout(
-                        value = "MULTICAST UDP",
-                        size = TelemetrySize.SMALL,
-                        telemetryColor = SyncGreen
+                        color = SignalOrange,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "LAN / HOTSPOT MODE",
-                        style = RoomBeatTheme.typography.headingMd,
+                        text = "Same Wi-Fi or Hotspot",
+                        style = RoomBeatTheme.typography.headingMd.copy(fontSize = 22.sp),
                         color = TextBone
                     )
                     Text(
-                        text = "Turn a room of phones into one massive speaker system over local Wi-Fi or portable hotspot. Zero cloud relay, zero tracking, sub-millisecond acoustic sync.",
-                        style = RoomBeatTheme.typography.bodyMd,
+                        text = "Turn nearby phones into one big speaker over your Wi-Fi or phone hotspot. No internet or account needed.",
+                        style = RoomBeatTheme.typography.bodyMd.copy(lineHeight = 22.sp),
                         color = TextMuted
                     )
                 }
 
-                // Tactile Keycap Buttons
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     TactileKeycapButton(
-                        text = "CREATE ROOM",
                         onClick = onCreateRoom,
                         variant = TactileButtonVariant.PRIMARY,
-                        modifier = Modifier.weight(1f)
-                    )
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                    ) {
+                        Text(text = "Create Room", maxLines = 1, softWrap = false)
+                    }
 
                     TactileKeycapButton(
-                        text = "JOIN ROOM",
                         onClick = onJoinRoom,
                         variant = TactileButtonVariant.SURFACE,
-                        modifier = Modifier.weight(1f)
-                    )
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                    ) {
+                        Text(text = "Join Room", maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }
 
-        // Deferred Card: WAN RELAY (COMING BEYOND v1)
+        // Secondary Card: Remote Listening (Coming Soon)
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .alpha(0.55f),
-            shape = RoundedCornerShape(8.dp),
+                .alpha(0.65f),
+            shape = RoundedCornerShape(16.dp),
             color = SurfacePanel,
             border = BorderStroke(1.dp, BorderMilled)
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -171,79 +198,81 @@ fun ModeSelectScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "[ DEFERRED BEYOND v1 ]",
-                        style = RoomBeatTheme.typography.labelSm,
-                        color = TextDim,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    TelemetryReadout(
-                        value = "COMING SOON",
-                        size = TelemetrySize.SMALL,
-                        telemetryColor = TextDim
-                    )
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "WAN RELAY",
+                        text = "Listen Over the Internet",
                         style = RoomBeatTheme.typography.headingMd,
-                        color = TextDim
+                        color = TextBone
                     )
-                    Text(
-                        text = "Cross-network synchronization across distant locations via cloud relay infrastructure and NAT traversal. Deferred to post-v1 architecture.",
-                        style = RoomBeatTheme.typography.bodyMd,
-                        color = TextDim
-                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = SurfaceElevated,
+                        border = BorderStroke(1.dp, BorderMilled)
+                    ) {
+                        Text(
+                            text = "Coming Soon",
+                            style = RoomBeatTheme.typography.labelSm,
+                            color = TextMuted,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
 
-                TactileKeycapButton(
-                    text = "DEFERRED (POST v1)",
-                    onClick = {},
-                    enabled = false,
-                    variant = TactileButtonVariant.SURFACE,
-                    modifier = Modifier.fillMaxWidth()
+                Text(
+                    text = "Share synced playback with friends on different networks, anywhere in the world.",
+                    style = RoomBeatTheme.typography.bodyMd.copy(lineHeight = 20.sp),
+                    color = TextDim
                 )
             }
         }
 
         Spacer(modifier = Modifier.weight(1f, fill = false))
 
-        // Hardware Telemetry Readout Strip
-        RecessedPanel(
-            modifier = Modifier.fillMaxWidth()
+        // Friendly Trust Highlights Row
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = SurfaceRecessed,
+            border = BorderStroke(1.dp, BorderMilled)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TelemetryReadout(
-                    label = "HOT PATH",
-                    value = "NDK OBOE C++",
-                    size = TelemetrySize.SMALL,
-                    telemetryColor = SyncGreen
-                )
-
-                TelemetryReadout(
-                    label = "FRAME",
-                    value = "20ms OPUS",
-                    size = TelemetrySize.SMALL,
-                    telemetryColor = TextBone
-                )
-
-                TelemetryReadout(
-                    label = "COMPLIANCE",
-                    value = "API 30–37",
-                    size = TelemetrySize.SMALL,
-                    telemetryColor = TextMuted
-                )
+                TrustChip(title = "Local Wi-Fi", subtitle = "No cloud")
+                TrustChip(title = "No Account", subtitle = "Just open & play")
+                TrustChip(title = "Private", subtitle = "Zero tracking")
             }
         }
     }
 }
 
-@Preview(name = "Mode Select Screen - Dark", showBackground = true, backgroundColor = 0xFF0B0C0E)
+@Composable
+private fun TrustChip(
+    title: String,
+    subtitle: String
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = title,
+            style = RoomBeatTheme.typography.labelSm,
+            color = TextBone,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = subtitle,
+            style = RoomBeatTheme.typography.bodyMd.copy(fontSize = 11.sp),
+            color = TextDim
+        )
+    }
+}
+
+@Preview(name = "Home Screen", showBackground = true, backgroundColor = 0xFF0B0C0E)
 @Composable
 fun ModeSelectScreenPreview() {
     RoomBeatTheme {

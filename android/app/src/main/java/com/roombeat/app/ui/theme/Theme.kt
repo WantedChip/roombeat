@@ -22,8 +22,7 @@ object RoomBeatTheme {
 }
 
 /**
- * RoomBeat Theme wrapper applying the Tactile Acoustic Industrial design system.
- * Configures the dark color scheme, typography scale, and chassis base background.
+ * RoomBeat theme wrapper applying the dark color scheme and typography scale.
  */
 @Composable
 fun RoomBeatTheme(

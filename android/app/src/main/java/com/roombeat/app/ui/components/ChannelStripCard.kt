@@ -10,11 +10,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -25,13 +22,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.roombeat.app.session.PeerConnectionState
 import com.roombeat.app.session.PeerNode
 import com.roombeat.app.ui.theme.BorderMilled
+import com.roombeat.app.ui.theme.GeneralSansFontFamily
 import com.roombeat.app.ui.theme.RoomBeatTheme
 import com.roombeat.app.ui.theme.SignalOrange
 import com.roombeat.app.ui.theme.SurfacePanel
@@ -42,19 +41,11 @@ import com.roombeat.app.ui.theme.SyncRed
 import com.roombeat.app.ui.theme.TextBone
 import com.roombeat.app.ui.theme.TextDim
 import com.roombeat.app.ui.theme.TextMuted
-import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
- * Modular hardware channel strip card adhering strictly to the Tactile Acoustic Industrial design system.
- * Features:
- * - Machined obsidian panel enclosure (`SurfacePanel` `#13151A` with 1px `BorderMilled` `#262A35`).
- * - Channel index / tag in `label-sm` `General Sans` uppercase.
- * - Device name in `heading-md` `Cabinet Grotesk`.
- * - Monospaced telemetry (`JetBrains Mono`): IP address, NTP RTT latency in phosphor green (`#00E599`) or amber (`#FFB800`).
- * - Live status beacon ([StatusBeacon]).
- * - Channel volume fader / slider with numeric dB readout and tactile Mute toggle button.
- * - Double-tap fader or snap chip to restore unity gain (`0.0 dB`).
- * - Smooth 40% opacity transition when peer drops with retry status text (`RECONNECTING 1/3`).
+ * Consumer-friendly speaker card shown inside the Room Lobby.
+ * Displays speaker name, connection status, volume slider, mute toggle, and remove action.
  */
 @Composable
 fun ChannelStripCard(
@@ -66,29 +57,29 @@ fun ChannelStripCard(
     onMuteToggle: () -> Unit = {},
     onKick: (() -> Unit)? = null
 ) {
-    // 40% opacity transition when peer is disconnected/reconnecting
     val cardAlpha by animateFloatAsState(
-        targetValue = if (peer.isDisconnectedOrReconnecting) 0.40f else 1.0f,
-        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-        label = "ChannelCardAlpha"
+        targetValue = if (peer.isDisconnectedOrReconnecting) 0.55f else 1.0f,
+        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+        label = "SpeakerCardAlpha"
     )
 
-    // Dynamic border color snap on warning/error states
     val borderColor by animateColorAsState(
         targetValue = when {
-            peer.state == PeerConnectionState.RECONNECTING || peer.rttMs > 25.0 -> SyncAmber
-            peer.state == PeerConnectionState.DISCONNECTED -> SyncRed
+            peer.state == PeerConnectionState.RECONNECTING || peer.rttMs > 25.0 -> SyncAmber.copy(alpha = 0.7f)
+            peer.state == PeerConnectionState.DISCONNECTED -> SyncRed.copy(alpha = 0.7f)
             else -> BorderMilled
         },
-        animationSpec = tween(durationMillis = 300),
-        label = "ChannelCardBorder"
+        animationSpec = tween(durationMillis = 250),
+        label = "SpeakerCardBorder"
     )
+
+    val volumePercent = if (peer.isMuted) 0 else (peer.volume.coerceIn(0f, 1.5f) * 100f).roundToInt()
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .alpha(cardAlpha),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(14.dp),
         color = SurfacePanel,
         border = BorderStroke(1.dp, borderColor)
     ) {
@@ -98,105 +89,61 @@ fun ChannelStripCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header Row: Channel Tag & Connection Telemetry Beacon
+            // Header: Speaker Name + Status
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Channel Tag (e.g. "CH 01" or "HOST CH 00")
-                Text(
-                    text = channelTag.uppercase(Locale.US),
-                    style = RoomBeatTheme.typography.labelSm,
-                    color = TextDim
-                )
-
-                // Real-time telemetry status & beacon
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    when (peer.state) {
-                        PeerConnectionState.RECONNECTING -> {
-                            Text(
-                                text = "RECONNECTING ${peer.reconnectAttempt}/${peer.maxReconnectAttempts}",
-                                style = RoomBeatTheme.typography.codeXs,
-                                color = SyncAmber,
-                                fontWeight = FontWeight.Bold
-                            )
-                            StatusBeacon(
-                                status = BeaconStatus.WARNING,
-                                size = 6.dp
-                            )
-                        }
-                        PeerConnectionState.DISCONNECTED -> {
-                            Text(
-                                text = "DISCONNECTED",
-                                style = RoomBeatTheme.typography.codeXs,
-                                color = SyncRed,
-                                fontWeight = FontWeight.Bold
-                            )
-                            StatusBeacon(
-                                status = BeaconStatus.ERROR,
-                                size = 6.dp
-                            )
-                        }
-                        PeerConnectionState.CONNECTED -> {
-                            Text(
-                                text = peer.ip,
-                                style = RoomBeatTheme.typography.codeXs,
-                                color = TextDim
-                            )
-                            Text(
-                                text = "·",
-                                style = RoomBeatTheme.typography.codeXs,
-                                color = TextDim
-                            )
-                            Text(
-                                text = String.format(Locale.US, "±%.1fms · 0.0%% loss", peer.rttMs),
-                                style = RoomBeatTheme.typography.codeXs,
-                                color = if (peer.rttMs > 25.0) SyncAmber else SyncGreen,
-                                fontWeight = FontWeight.Medium
-                            )
-                            StatusBeacon(
-                                status = if (peer.rttMs > 25.0) BeaconStatus.WARNING else BeaconStatus.LOCKED,
-                                size = 6.dp
-                            )
-                        }
+                    Text(
+                        text = peer.name,
+                        style = RoomBeatTheme.typography.headingMd.copy(fontSize = 17.sp),
+                        color = TextBone,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = channelTag,
+                        fontFamily = GeneralSansFontFamily,
+                        fontSize = 12.sp,
+                        color = TextDim
+                    )
+                }
+
+                when (peer.state) {
+                    PeerConnectionState.RECONNECTING -> {
+                        StatusBeacon(
+                            status = BeaconStatus.WARNING,
+                            label = "Reconnecting…",
+                            size = 7.dp
+                        )
+                    }
+                    PeerConnectionState.DISCONNECTED -> {
+                        StatusBeacon(
+                            status = BeaconStatus.ERROR,
+                            label = "Offline",
+                            size = 7.dp
+                        )
+                    }
+                    PeerConnectionState.CONNECTED -> {
+                        StatusBeacon(
+                            status = if (peer.rttMs > 25.0) BeaconStatus.WARNING else BeaconStatus.LOCKED,
+                            label = if (peer.rttMs > 25.0) "Weak signal" else "Connected",
+                            size = 7.dp
+                        )
                     }
                 }
             }
 
-            // Middle Row: Device Name & Optional Eject Action
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = peer.name,
-                    style = RoomBeatTheme.typography.headingMd,
-                    color = TextBone
-                )
-
-                if (onKick != null && isHostControl) {
-                    TactileKeycapButton(
-                        onClick = onKick,
-                        variant = TactileButtonVariant.DESTRUCTIVE,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        cornerRadius = 4.dp
-                    ) {
-                        Text("[ EJECT ]")
-                    }
-                }
-            }
-
-            // Fader Controls Strip
+            // Volume Controls
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Telemetry line above fader: dB Readout, Snap to Unity Gain, and Mute Button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -207,63 +154,59 @@ fun ChannelStripCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "LEVEL:",
-                            style = RoomBeatTheme.typography.labelSm,
-                            color = TextDim
+                            text = "Volume",
+                            fontFamily = GeneralSansFontFamily,
+                            fontSize = 13.sp,
+                            color = TextMuted
                         )
                         Text(
-                            text = if (peer.isMuted) "MUTED (-inf)" else peer.formattedVolumeDb,
+                            text = if (peer.isMuted) "Muted" else "$volumePercent%",
                             style = RoomBeatTheme.typography.codeMd,
                             color = if (peer.isMuted) SyncRed else TextBone,
                             fontWeight = FontWeight.Bold
                         )
-
-                        if (isHostControl && !peer.isMuted && peer.volume != 1.0f) {
-                            Surface(
-                                shape = RoundedCornerShape(3.dp),
-                                color = SurfaceRecessed,
-                                border = BorderStroke(1.dp, BorderMilled),
-                                modifier = Modifier
-                                    .padding(start = 4.dp)
-                                    .pointerInput(Unit) {
-                                        detectTapGestures {
-                                            onVolumeChange(1.0f)
-                                        }
-                                    }
-                            ) {
-                                Text(
-                                    text = "SNAP 0dB",
-                                    style = RoomBeatTheme.typography.codeXs,
-                                    color = TextMuted,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
                     }
 
                     if (isHostControl) {
-                        TactileKeycapButton(
-                            onClick = onMuteToggle,
-                            variant = if (peer.isMuted) TactileButtonVariant.DESTRUCTIVE else TactileButtonVariant.SURFACE,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            cornerRadius = 4.dp
-                        ) {
-                            Text(if (peer.isMuted) "[ MUTED ]" else "[ MUTE ]")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TactileKeycapButton(
+                                onClick = onMuteToggle,
+                                variant = if (peer.isMuted) TactileButtonVariant.DESTRUCTIVE else TactileButtonVariant.SURFACE,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                cornerRadius = 8.dp
+                            ) {
+                                Text(
+                                    text = if (peer.isMuted) "Muted" else "Mute",
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+
+                            if (onKick != null) {
+                                TactileKeycapButton(
+                                    onClick = onKick,
+                                    variant = TactileButtonVariant.DESTRUCTIVE,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    cornerRadius = 8.dp
+                                ) {
+                                    Text(
+                                        text = "Remove",
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
-                // Volume Fader Slider (Range: 0.0 to 1.5, unity gain 1.0 at 0 dB)
-                // Supports double-tap to snap back to unity gain (0 dB) per interaction-flows.md
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .pointerInput(isHostControl) {
                             if (isHostControl) {
                                 detectTapGestures(
-                                    onDoubleTap = {
-                                        onVolumeChange(1.0f)
-                                    }
+                                    onDoubleTap = { onVolumeChange(1.0f) }
                                 )
                             }
                         },

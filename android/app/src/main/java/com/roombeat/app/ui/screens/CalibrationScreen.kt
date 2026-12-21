@@ -32,7 +32,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -40,6 +39,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +57,7 @@ import com.roombeat.app.ui.components.launchHotspotSettings
 import com.roombeat.app.ui.theme.BorderActive
 import com.roombeat.app.ui.theme.BorderMilled
 import com.roombeat.app.ui.theme.ChassisBase
+import com.roombeat.app.ui.theme.GeneralSansFontFamily
 import com.roombeat.app.ui.theme.RoomBeatTheme
 import com.roombeat.app.ui.theme.SignalOrange
 import com.roombeat.app.ui.theme.SurfaceElevated
@@ -75,17 +76,8 @@ import com.roombeat.app.ui.viewmodel.PeerCalibrationUiModel
 import java.util.Locale
 
 /**
- * Interactive Acoustic Calibration Screen for RoomBeat (Sub-phase v0.3.3 / Flow 6).
- *
- * Features:
- * - Real-time custom Canvas-drawn oscilloscope radar sweep ([CalibrationOscilloscope]).
- * - Monospaced countdown telemetry in JetBrains Mono.
- * - Precision sync-lock determination (< 2.0ms clock offset tolerance).
- * - High-contrast phosphor green (#00E599) sync-lock stamp box.
- * - Tactile haptic pulse confirmation on lock transition.
- * - Gated high-voltage Signal Orange [ PROCEED TO AUDIO SOURCE ] button.
- * - Router AP Isolation fallback guidance ([HotspotFallbackBanner] & [RouterWarningDialog]).
- * - Reduced motion support (disabling rotation in favor of static waveform telemetry).
+ * Sync Speakers screen — prepares multi-phone timing when speakers are connected,
+ * or lets a solo listener jump straight to playback with honest status copy.
  */
 @Composable
 fun CalibrationScreen(
@@ -99,9 +91,8 @@ fun CalibrationScreen(
     val haptic = LocalHapticFeedback.current
     val view = LocalView.current
 
-    // Trigger physical tactile haptic feedback when sync locks
     LaunchedEffect(uiState.isSyncLocked) {
-        if (uiState.isSyncLocked) {
+        if (uiState.isSyncLocked && uiState.peers.isNotEmpty()) {
             try {
                 view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
             } catch (_: Throwable) {}
@@ -116,9 +107,16 @@ fun CalibrationScreen(
         onStartCalibration = { viewModel.startCalibration() },
         onRecalibrate = { viewModel.recalibrate() },
         onProceedToAudioSource = {
-            if (viewModel.proceedToAudioSource()) {
+            if (uiState.peers.isEmpty() && !uiState.canProceedToAudioSource) {
+                viewModel.continueSolo()
+                onProceedToAudioSource()
+            } else if (viewModel.proceedToAudioSource()) {
                 onProceedToAudioSource()
             }
+        },
+        onContinueSolo = {
+            viewModel.continueSolo()
+            onProceedToAudioSource()
         },
         onNavigateBack = onNavigateBack,
         onOpenHotspotSettings = { launchHotspotSettings(context) },
@@ -128,9 +126,6 @@ fun CalibrationScreen(
     )
 }
 
-/**
- * Stateless content composable for [CalibrationScreen], supporting Compose previews.
- */
 @Composable
 fun CalibrationScreenContent(
     uiState: CalibrationUiState,
@@ -141,8 +136,13 @@ fun CalibrationScreenContent(
     onOpenHotspotSettings: () -> Unit,
     onShowRouterWarning: () -> Unit,
     onDismissRouterWarning: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onContinueSolo: () -> Unit = onProceedToAudioSource
 ) {
+    val hasPeers = uiState.peers.isNotEmpty()
+    val isSoloMode = uiState.isSoloMode || uiState.status == CalibrationStatus.SOLO_READY || !hasPeers
+    val showLockedBanner = hasPeers && uiState.isSyncLocked && uiState.hasMeasuredPeers
+
     Surface(
         color = ChassisBase,
         modifier = modifier
@@ -152,55 +152,69 @@ fun CalibrationScreenContent(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // 1. Top Hardware Navigation Strip
+            // Top Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TactileKeycapButton(
                     onClick = onNavigateBack,
                     variant = TactileButtonVariant.SURFACE,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.testTag("calibration_cancel_button")
+                    cornerRadius = 10.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("calibration_cancel_button")
                 ) {
-                    Text(
-                        text = "CANCEL",
-                        style = RoomBeatTheme.typography.labelSm,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text(text = "Back", maxLines = 1, softWrap = false)
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Text(
-                        text = "ACOUSTIC CALIBRATION",
+                        text = "Sync Speakers",
                         style = RoomBeatTheme.typography.headingMd,
-                        color = TextBone
+                        color = TextBone,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (uiState.isHost) "[ HOST RIG ORCHESTRATOR ]" else "[ CLIENT NODE STANDBY ]",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = TextDim
+                        text = if (isSoloMode && uiState.isHost) {
+                            "Solo listening"
+                        } else if (uiState.isHost) {
+                            "${uiState.peers.size} ${if (uiState.peers.size == 1) "speaker" else "speakers"} to sync"
+                        } else {
+                            "Syncing with host"
+                        },
+                        fontFamily = GeneralSansFontFamily,
+                        fontSize = 12.sp,
+                        color = TextMuted
                     )
                 }
 
                 StatusBeacon(
-                    status = when (uiState.status) {
-                        CalibrationStatus.SYNC_LOCKED -> BeaconStatus.LOCKED
-                        CalibrationStatus.CALIBRATING -> BeaconStatus.CALIBRATING
-                        CalibrationStatus.MULTICAST_BLOCKED -> BeaconStatus.WARNING
-                        CalibrationStatus.FAILED -> BeaconStatus.ERROR
-                        CalibrationStatus.IDLE -> BeaconStatus.IDLE
-                    }
+                    status = when {
+                        showLockedBanner -> BeaconStatus.LOCKED
+                        uiState.status == CalibrationStatus.CALIBRATING -> BeaconStatus.CALIBRATING
+                        uiState.status == CalibrationStatus.MULTICAST_BLOCKED -> BeaconStatus.WARNING
+                        uiState.status == CalibrationStatus.FAILED -> BeaconStatus.ERROR
+                        else -> BeaconStatus.IDLE
+                    },
+                    size = 9.dp
                 )
             }
 
-            // 2. Central Calibration Console (Oscilloscope & Live Telemetry)
+            // Center Content
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -208,7 +222,6 @@ fun CalibrationScreenContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Hotspot Fallback Banner when Multicast is Blocked
                 if (uiState.isMulticastBlocked) {
                     HotspotFallbackBanner(
                         onOpenHotspotSettings = onOpenHotspotSettings,
@@ -217,15 +230,15 @@ fun CalibrationScreenContent(
                     )
                 }
 
-                // Radar Sweep Oscilloscope Canvas
+                // Radar Pulse Visual
                 Box(
                     modifier = Modifier
-                        .size(240.dp)
+                        .size(210.dp)
                         .padding(top = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     CalibrationOscilloscope(
-                        isSyncLocked = uiState.isSyncLocked,
+                        isSyncLocked = showLockedBanner,
                         isMulticastBlocked = uiState.isMulticastBlocked,
                         offsetMs = uiState.averageOffsetMs,
                         jitterMs = uiState.averageJitterMs,
@@ -235,62 +248,44 @@ fun CalibrationScreenContent(
                     )
                 }
 
-                // Countdown & Sequence Telemetry Readout
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (uiState.status == CalibrationStatus.CALIBRATING) {
-                        Text(
-                            text = String.format(
+                // Status Caption
+                Text(
+                    text = when {
+                        uiState.isMulticastBlocked -> "Wi-Fi is blocking direct speaker sync"
+                        uiState.status == CalibrationStatus.CALIBRATING -> {
+                            String.format(
                                 Locale.US,
-                                "CALIBRATING... %02ds  ·  BURST: %d/%d PROBES",
-                                uiState.countdownRemainingSeconds,
-                                uiState.currentProbeSequence,
-                                uiState.totalExpectedProbes
-                            ),
-                            style = RoomBeatTheme.typography.codeMd,
-                            color = SyncAmber,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
-                        )
-                    } else if (uiState.isSyncLocked) {
-                        Text(
-                            text = "CALIBRATION BURST COMPLETE · ACCURACY < 2.0ms",
-                            style = RoomBeatTheme.typography.codeMd,
-                            color = SyncGreen,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
-                        )
-                    } else if (uiState.isMulticastBlocked) {
-                        Text(
-                            text = "MULTICAST BEACON BLOCKED BY LOCAL ROUTER",
-                            style = RoomBeatTheme.typography.codeMd,
-                            color = SyncRed,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
-                        )
-                    } else {
-                        Text(
-                            text = uiState.statusMessage,
-                            style = RoomBeatTheme.typography.codeMd,
-                            color = TextMuted,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
+                                "Syncing speakers… %ds left",
+                                uiState.countdownRemainingSeconds
+                            )
+                        }
+                        showLockedBanner -> "All speakers are in sync"
+                        uiState.status == CalibrationStatus.FAILED -> "Sync needs another try"
+                        !hasPeers && uiState.isHost -> "Ready to play on this phone"
+                        else -> "Tap Sync Speakers to match timing"
+                    },
+                    fontFamily = GeneralSansFontFamily,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = when {
+                        uiState.isMulticastBlocked || uiState.status == CalibrationStatus.FAILED -> SyncRed
+                        uiState.status == CalibrationStatus.CALIBRATING -> SyncAmber
+                        showLockedBanner -> SyncGreen
+                        else -> TextBone
+                    },
+                    textAlign = TextAlign.Center
+                )
 
-                // Sync-Lock Stamp Box
+                // Honest Sync Result Banner (ONLY when real peers were measured!)
                 AnimatedVisibility(
-                    visible = uiState.isSyncLocked,
+                    visible = showLockedBanner,
                     enter = fadeIn(tween(150, easing = FastOutSlowInEasing)) + slideInVertically(),
                     exit = fadeOut()
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = SurfaceRecessed,
-                        border = BorderStroke(2.dp, SyncGreen),
+                        border = BorderStroke(1.5.dp, SyncGreen),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("sync_lock_stamp")
@@ -299,7 +294,7 @@ fun CalibrationScreenContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(SyncGreen.copy(alpha = 0.08f))
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -307,158 +302,261 @@ fun CalibrationScreenContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                StatusBeacon(status = BeaconStatus.LOCKED, size = 10.dp)
+                                StatusBeacon(status = BeaconStatus.LOCKED, size = 8.dp)
                                 Text(
-                                    text = uiState.syncLockStamp ?: "ACOUSTIC SYNC LOCKED — OFFSET: ±0.2ms",
-                                    style = RoomBeatTheme.typography.codeMd,
+                                    text = "Speakers synced within ±${String.format(Locale.US, "%.1f", uiState.maxOffsetMs)} ms",
+                                    fontFamily = GeneralSansFontFamily,
+                                    fontSize = 14.sp,
                                     color = SyncGreen,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
-                            Text(
-                                text = "NTP JITTER FILTER: OPTIMAL · MULTICAST INTEGRITY: 100%",
-                                style = RoomBeatTheme.typography.codeXs,
-                                color = TextDim
+                            if (uiState.networkIntegrityPercent != null) {
+                                Text(
+                                    text = "Connection quality: ${uiState.networkIntegrityPercent}%",
+                                    fontFamily = GeneralSansFontFamily,
+                                    fontSize = 12.sp,
+                                    color = TextMuted
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Live Measurements Strip (shows dashes when no speakers have been measured yet)
+                if (hasPeers) {
+                    RecessedPanel(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("calibration_telemetry_strip"),
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceAround,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val measured = uiState.hasMeasuredPeers
+                            TelemetryReadout(
+                                label = "Delay",
+                                value = if (measured) uiState.formattedAverageOffset else "—",
+                                size = TelemetrySize.MEDIUM,
+                                telemetryColor = if (showLockedBanner) SyncGreen else TextBone
+                            )
+                            TelemetryReadout(
+                                label = "Stability",
+                                value = if (measured) uiState.formattedAverageJitter else "—",
+                                size = TelemetrySize.MEDIUM,
+                                telemetryColor = if (measured) SyncAmber else TextMuted
+                            )
+                            TelemetryReadout(
+                                label = "Ping",
+                                value = if (measured) uiState.formattedAverageRtt else "—",
+                                size = TelemetrySize.MEDIUM,
+                                telemetryColor = TextBone
+                            )
+                            TelemetryReadout(
+                                label = "Dropped",
+                                value = if (measured) uiState.formattedAverageLoss else "—",
+                                size = TelemetrySize.MEDIUM,
+                                telemetryColor = if (measured && uiState.averagePacketLossPercent > 5.0) SyncRed else TextBone
                             )
                         }
                     }
                 }
 
-                // Recessed Master Telemetry Strip
-                RecessedPanel(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("calibration_telemetry_strip"),
-                    cornerRadius = 6.dp,
-                    contentPadding = PaddingValues(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceAround,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TelemetryReadout(
-                            label = "AVG OFFSET",
-                            value = uiState.formattedAverageOffset,
-                            size = TelemetrySize.MEDIUM,
-                            telemetryColor = if (uiState.isSyncLocked) SyncGreen else TextBone
-                        )
-                        TelemetryReadout(
-                            label = "MAX JITTER",
-                            value = uiState.formattedAverageJitter,
-                            size = TelemetrySize.MEDIUM,
-                            telemetryColor = SyncAmber
-                        )
-                        TelemetryReadout(
-                            label = "RTT",
-                            value = uiState.formattedAverageRtt,
-                            size = TelemetrySize.MEDIUM,
-                            telemetryColor = TextBone
-                        )
-                        TelemetryReadout(
-                            label = "PACKET LOSS",
-                            value = uiState.formattedAverageLoss,
-                            size = TelemetrySize.MEDIUM,
-                            telemetryColor = if (uiState.averagePacketLossPercent > 5.0) SyncRed else TextBone
-                        )
-                    }
-                }
-
-                // Peer Sync Status List
-                if (uiState.peers.isNotEmpty()) {
+                // Speakers List or Honest Solo Card
+                if (hasPeers) {
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                             .testTag("calibration_peers_list"),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(uiState.peers, key = { it.peerId }) { peer ->
                             PeerCalibrationCard(peer = peer)
                         }
                     }
                 } else {
-                    Box(
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f)
-                            .background(SurfacePanel, RoundedCornerShape(6.dp))
-                            .padding(16.dp),
-                        contentAlignment = Alignment.Center
+                            .weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        color = SurfacePanel,
+                        border = BorderStroke(1.dp, BorderMilled)
                     ) {
-                        Text(
-                            text = if (uiState.isHost) "[ HOST NODE READY — 0 CLIENT PEERS CONNECTED ]" else "[ LISTENING FOR HOST CALIBRATION BURST ]",
-                            style = RoomBeatTheme.typography.codeXs,
-                            color = TextDim,
-                            textAlign = TextAlign.Center
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+                        ) {
+                            Text(
+                                text = if (uiState.isHost) {
+                                    "Just this phone right now"
+                                } else {
+                                    "Waiting for the host to start sync"
+                                },
+                                style = RoomBeatTheme.typography.headingMd.copy(fontSize = 18.sp),
+                                color = TextBone,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = if (uiState.isHost) {
+                                    "You can listen on this phone now, or go back to the room to invite friends before syncing."
+                                } else {
+                                    "Keep this screen open — timing will match automatically when the host starts."
+                                },
+                                fontFamily = GeneralSansFontFamily,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                color = TextMuted,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             }
 
-            // 3. Sticky Bottom Action Controls
+            // Bottom Action Controls
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 10.dp),
+                    .padding(top = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (uiState.isHost) {
-                    // Host Action: Proceed to Audio Source Selection
-                    TactileKeycapButton(
-                        onClick = onProceedToAudioSource,
-                        enabled = uiState.canProceedToAudioSource,
-                        variant = TactileButtonVariant.PRIMARY,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("proceed_to_source_button")
-                    ) {
-                        Text(
-                            text = if (uiState.isSyncLocked) "[ PROCEED TO AUDIO SOURCE ]" else "[ CALIBRATING... SYNC LOCKED REQUIRED ]",
-                            style = RoomBeatTheme.typography.bodyMd,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    // Optional Re-Calibrate / Retry Action
-                    if (!uiState.isSyncLocked && uiState.status != CalibrationStatus.CALIBRATING) {
-                        TactileKeycapButton(
-                            onClick = onStartCalibration,
-                            variant = TactileButtonVariant.SURFACE,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
-                                .testTag("recalibrate_button")
-                        ) {
-                            Text(
-                                text = "CALIBRATE ACOUSTIC RIG",
-                                style = RoomBeatTheme.typography.labelSm,
-                                fontWeight = FontWeight.Bold,
-                                color = SignalOrange
-                            )
+                    when {
+                        // Solo host: clear path straight to Playback
+                        !hasPeers -> {
+                            TactileKeycapButton(
+                                onClick = onContinueSolo,
+                                variant = TactileButtonVariant.PRIMARY,
+                                cornerRadius = 12.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("proceed_to_source_button")
+                            ) {
+                                Text(
+                                    text = "Continue to Playback",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
-                    } else if (uiState.isSyncLocked) {
-                        TactileKeycapButton(
-                            onClick = onRecalibrate,
-                            variant = TactileButtonVariant.SURFACE,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(40.dp)
-                                .testTag("recalibrate_button")
-                        ) {
-                            Text(
-                                text = "RE-VERIFY SYNC BURST",
-                                style = RoomBeatTheme.typography.labelSm,
-                                fontWeight = FontWeight.Normal,
-                                color = TextMuted
-                            )
+
+                        // Active sync burst in progress
+                        uiState.status == CalibrationStatus.CALIBRATING -> {
+                            TactileKeycapButton(
+                                onClick = {},
+                                enabled = false,
+                                variant = TactileButtonVariant.SURFACE,
+                                cornerRadius = 12.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("proceed_to_source_button")
+                            ) {
+                                Text(
+                                    text = "Syncing speakers…",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        // Sync completed cleanly
+                        showLockedBanner -> {
+                            TactileKeycapButton(
+                                onClick = onProceedToAudioSource,
+                                variant = TactileButtonVariant.PRIMARY,
+                                cornerRadius = 12.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("proceed_to_source_button")
+                            ) {
+                                Text(
+                                    text = "Continue to Playback",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+
+                            TactileKeycapButton(
+                                onClick = onRecalibrate,
+                                variant = TactileButtonVariant.SURFACE,
+                                cornerRadius = 12.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("recalibrate_button")
+                            ) {
+                                Text(
+                                    text = "Sync Again",
+                                    color = TextMuted,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        // Idle / Failed / Blocked with peers connected
+                        else -> {
+                            TactileKeycapButton(
+                                onClick = onStartCalibration,
+                                variant = TactileButtonVariant.PRIMARY,
+                                cornerRadius = 12.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("recalibrate_button")
+                            ) {
+                                Text(
+                                    text = if (uiState.status == CalibrationStatus.FAILED) {
+                                        "Try Sync Again"
+                                    } else {
+                                        "Sync Speakers"
+                                    },
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+
+                            TactileKeycapButton(
+                                onClick = onContinueSolo,
+                                variant = TactileButtonVariant.SURFACE,
+                                cornerRadius = 12.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("proceed_to_source_button")
+                            ) {
+                                Text(
+                                    text = "Skip & Play Anyway",
+                                    color = TextMuted,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 } else {
-                    // Client Standby Notice
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = SurfacePanel,
                         border = BorderStroke(1.dp, BorderMilled),
                         modifier = Modifier.fillMaxWidth()
@@ -471,18 +569,19 @@ fun CalibrationScreenContent(
                             horizontalArrangement = Arrangement.Center
                         ) {
                             StatusBeacon(
-                                status = if (uiState.isSyncLocked) BeaconStatus.LOCKED else BeaconStatus.CALIBRATING,
+                                status = if (showLockedBanner) BeaconStatus.LOCKED else BeaconStatus.CALIBRATING,
                                 size = 8.dp
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (uiState.isSyncLocked) {
-                                    "SYNC LOCKED · WAITING FOR HOST TO START PLAYBACK"
+                                text = if (showLockedBanner) {
+                                    "In sync · Waiting for host to start music"
                                 } else {
-                                    "CALIBRATING TIMELINE WITH HOST RIG..."
+                                    "Matching timing with the room host…"
                                 },
-                                style = RoomBeatTheme.typography.codeXs,
-                                color = if (uiState.isSyncLocked) SyncGreen else TextBone
+                                fontFamily = GeneralSansFontFamily,
+                                fontSize = 13.sp,
+                                color = if (showLockedBanner) SyncGreen else TextBone
                             )
                         }
                     }
@@ -490,7 +589,6 @@ fun CalibrationScreenContent(
             }
         }
 
-        // Router Network Warning Modal Dialog
         if (uiState.isRouterWarningVisible) {
             RouterWarningDialog(
                 onDismiss = onDismissRouterWarning,
@@ -503,16 +601,13 @@ fun CalibrationScreenContent(
     }
 }
 
-/**
- * Individual peer card rendered in the calibration list.
- */
 @Composable
 private fun PeerCalibrationCard(
     peer: PeerCalibrationUiModel,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(4.dp),
+        shape = RoundedCornerShape(12.dp),
         color = SurfaceElevated,
         border = BorderStroke(1.dp, if (peer.isLocked) BorderActive else BorderMilled),
         modifier = modifier.fillMaxWidth()
@@ -520,106 +615,84 @@ private fun PeerCalibrationCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
             ) {
                 StatusBeacon(
-                    status = if (peer.isLocked) BeaconStatus.LOCKED else BeaconStatus.CALIBRATING,
-                    size = 6.dp
+                    status = when {
+                        peer.isLocked -> BeaconStatus.LOCKED
+                        peer.samplesReceived > 0 -> BeaconStatus.CALIBRATING
+                        else -> BeaconStatus.IDLE
+                    },
+                    size = 7.dp
                 )
                 Column {
                     Text(
                         text = peer.deviceName,
-                        style = RoomBeatTheme.typography.bodyMd,
+                        fontFamily = GeneralSansFontFamily,
+                        fontSize = 14.sp,
                         color = TextBone,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "ID: ${peer.peerId.take(8)}",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = TextDim
+                        text = if (peer.samplesReceived > 0) {
+                            "Delay ${peer.formattedOffset} · Ping ${peer.formattedRtt}"
+                        } else {
+                            "Waiting to measure"
+                        },
+                        fontFamily = GeneralSansFontFamily,
+                        fontSize = 12.sp,
+                        color = TextMuted
                     )
                 }
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = when {
+                    peer.isLocked -> SyncGreen.copy(alpha = 0.14f)
+                    peer.samplesReceived > 0 -> SyncAmber.copy(alpha = 0.14f)
+                    else -> SurfacePanel
+                }
             ) {
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "OFFSET: ${peer.formattedOffset}",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = if (peer.isLocked) SyncGreen else TextBone,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "JITTER: ${peer.formattedJitter}  RTT: ${peer.formattedRtt}",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = TextMuted
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(2.dp),
-                    color = if (peer.isLocked) SyncGreen.copy(alpha = 0.15f) else SyncAmber.copy(alpha = 0.15f)
-                ) {
-                    Text(
-                        text = if (peer.isLocked) "LOCKED" else "SYNCING",
-                        style = RoomBeatTheme.typography.codeXs,
-                        color = if (peer.isLocked) SyncGreen else SyncAmber,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
+                Text(
+                    text = when {
+                        peer.isLocked -> "In sync"
+                        peer.samplesReceived > 0 -> "Syncing"
+                        else -> "Ready"
+                    },
+                    fontFamily = GeneralSansFontFamily,
+                    fontSize = 11.sp,
+                    color = when {
+                        peer.isLocked -> SyncGreen
+                        peer.samplesReceived > 0 -> SyncAmber
+                        else -> TextMuted
+                    },
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                )
             }
         }
     }
 }
 
-// =============================================================================
-// Previews
-// =============================================================================
-
-@Preview(name = "Active Calibration Screen", showBackground = true, backgroundColor = 0xFF0B0C0E)
+@Preview(name = "Sync Speakers - Solo", showBackground = true, backgroundColor = 0xFF0B0C0E)
 @Composable
-private fun CalibrationScreenActivePreview() {
+private fun CalibrationScreenSoloPreview() {
     RoomBeatTheme {
         CalibrationScreenContent(
             uiState = CalibrationUiState(
                 isHost = true,
-                status = CalibrationStatus.CALIBRATING,
-                countdownRemainingSeconds = 4,
-                totalDurationSeconds = 5,
-                calibrationProgress = 0.60f,
-                currentProbeSequence = 30,
-                averageOffsetMs = 0.42,
-                averageJitterMs = 0.28,
-                averageRttMs = 3.8,
-                averagePacketLossPercent = 0.0,
-                peers = listOf(
-                    PeerCalibrationUiModel(
-                        peerId = "peer-pixel-7",
-                        deviceName = "Pixel 7 Pro",
-                        offsetMs = 0.24,
-                        rttMs = 3.5,
-                        jitterMs = 0.15,
-                        isLocked = true
-                    ),
-                    PeerCalibrationUiModel(
-                        peerId = "peer-galaxy-s23",
-                        deviceName = "Galaxy S23",
-                        offsetMs = 0.60,
-                        rttMs = 4.1,
-                        jitterMs = 0.41,
-                        isLocked = false
-                    )
-                )
+                status = CalibrationStatus.IDLE,
+                peers = emptyList()
             ),
             onStartCalibration = {},
             onRecalibrate = {},
@@ -632,7 +705,7 @@ private fun CalibrationScreenActivePreview() {
     }
 }
 
-@Preview(name = "Sync Locked Calibration Screen", showBackground = true, backgroundColor = 0xFF0B0C0E)
+@Preview(name = "Sync Speakers - Locked", showBackground = true, backgroundColor = 0xFF0B0C0E)
 @Composable
 private fun CalibrationScreenLockedPreview() {
     RoomBeatTheme {
@@ -641,57 +714,18 @@ private fun CalibrationScreenLockedPreview() {
                 isHost = true,
                 status = CalibrationStatus.SYNC_LOCKED,
                 isSyncLocked = true,
+                hasMeasuredPeers = true,
+                networkIntegrityPercent = 99,
                 canProceedToAudioSource = true,
-                syncLockStamp = "ACOUSTIC SYNC LOCKED — OFFSET: ±0.2ms",
-                averageOffsetMs = 0.18,
-                maxOffsetMs = 0.24,
-                averageJitterMs = 0.12,
-                averageRttMs = 3.2,
+                averageOffsetMs = 0.22,
+                maxOffsetMs = 0.3,
+                averageJitterMs = 0.15,
+                averageRttMs = 3.4,
                 averagePacketLossPercent = 0.0,
                 peers = listOf(
-                    PeerCalibrationUiModel(
-                        peerId = "peer-pixel-7",
-                        deviceName = "Pixel 7 Pro",
-                        offsetMs = 0.12,
-                        rttMs = 3.1,
-                        jitterMs = 0.10,
-                        isLocked = true
-                    ),
-                    PeerCalibrationUiModel(
-                        peerId = "peer-galaxy-s23",
-                        deviceName = "Galaxy S23",
-                        offsetMs = 0.24,
-                        rttMs = 3.3,
-                        jitterMs = 0.14,
-                        isLocked = true
-                    )
+                    PeerCalibrationUiModel("p1", "Pixel 8 Pro", offsetMs = 0.18, rttMs = 3.2, jitterMs = 0.12, samplesReceived = 50, isLocked = true),
+                    PeerCalibrationUiModel("p2", "Galaxy S24", offsetMs = 0.26, rttMs = 3.6, jitterMs = 0.18, samplesReceived = 50, isLocked = true)
                 )
-            ),
-            onStartCalibration = {},
-            onRecalibrate = {},
-            onProceedToAudioSource = {},
-            onNavigateBack = {},
-            onOpenHotspotSettings = {},
-            onShowRouterWarning = {},
-            onDismissRouterWarning = {}
-        )
-    }
-}
-
-@Preview(name = "Multicast Blocked Calibration Screen", showBackground = true, backgroundColor = 0xFF0B0C0E)
-@Composable
-private fun CalibrationScreenBlockedPreview() {
-    RoomBeatTheme {
-        CalibrationScreenContent(
-            uiState = CalibrationUiState(
-                isHost = true,
-                status = CalibrationStatus.MULTICAST_BLOCKED,
-                isMulticastBlocked = true,
-                canProceedToAudioSource = false,
-                averageOffsetMs = 3.8,
-                averageJitterMs = 8.5,
-                averageRttMs = 34.0,
-                averagePacketLossPercent = 40.0
             ),
             onStartCalibration = {},
             onRecalibrate = {},

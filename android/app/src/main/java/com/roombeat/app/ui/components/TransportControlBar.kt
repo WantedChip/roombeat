@@ -1,9 +1,8 @@
 package com.roombeat.app.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
@@ -33,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,10 +43,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roombeat.app.session.TransportState
 import com.roombeat.app.session.TransportStatus
-import com.roombeat.app.ui.theme.BorderActive
 import com.roombeat.app.ui.theme.BorderMilled
 import com.roombeat.app.ui.theme.CabinetGroteskFontFamily
-import com.roombeat.app.ui.theme.ChassisBase
 import com.roombeat.app.ui.theme.GeneralSansFontFamily
 import com.roombeat.app.ui.theme.JetBrainsMonoFontFamily
 import com.roombeat.app.ui.theme.RoomBeatTheme
@@ -57,6 +57,7 @@ import com.roombeat.app.ui.theme.SyncGreen
 import com.roombeat.app.ui.theme.TextBone
 import com.roombeat.app.ui.theme.TextDim
 import com.roombeat.app.ui.theme.TextMuted
+import java.util.Locale
 
 /**
  * UI Test tags for the [TransportControlBar].
@@ -77,30 +78,19 @@ object TransportControlBarTags {
 }
 
 /**
- * Formats a duration in milliseconds to `mm:ss` format.
+ * Formats a duration in milliseconds to `mm:ss`.
  */
 fun formatDurationMs(millis: Long): String {
     if (millis <= 0L) return "00:00"
     val totalSeconds = millis / 1000L
     val minutes = totalSeconds / 60L
     val seconds = totalSeconds % 60L
-    return String.format("%02d:%02d", minutes, seconds)
+    return String.format(Locale.US, "%02d:%02d", minutes, seconds)
 }
 
 /**
- * Hardware-grade Transport Control Bar component adhering strictly to the
- * Tactile Acoustic Industrial design system.
- *
- * Displays track metadata, real-time sync status badges, duration readouts,
- * interactive progress scrubber (host mode) or synchronized progress bar (client mode),
- * and tactile keycap transport controls.
- *
- * @param state Current [TransportState] snapshot.
- * @param onPlay Callback triggered when Play is pressed (host only).
- * @param onPause Callback triggered when Pause is pressed (host only).
- * @param onSeek Callback triggered when seeking to a new position in milliseconds (host only).
- * @param onStop Callback triggered when Stop is pressed (host only).
- * @param modifier Optional Compose modifier.
+ * Clean consumer Now Playing card with album artwork, seek scrubber,
+ * and single-line tactile Play/Pause, -10s, +10s, and Stop buttons.
  */
 @Composable
 fun TransportControlBar(
@@ -109,14 +99,16 @@ fun TransportControlBar(
     onPause: () -> Unit,
     onSeek: (positionMs: Long) -> Unit,
     onStop: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    artworkBytes: ByteArray? = null,
+    sourceLabel: String? = null
 ) {
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag(TransportControlBarTags.CONTAINER),
         color = SurfacePanel,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, BorderMilled)
     ) {
         Column(
@@ -124,19 +116,66 @@ fun TransportControlBar(
                 .fillMaxWidth()
                 .padding(16.dp)
         ) {
-            // ================================================================
-            // Row 1: Track Metadata & Status Badge
-            // ================================================================
+            // Row 1: Artwork + Track Metadata + Status Pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                val artworkBitmap = remember(artworkBytes) {
+                    artworkBytes?.let { bytes ->
+                        runCatching {
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                        }.getOrNull()
+                    }
+                }
+
+                if (artworkBitmap != null) {
+                    Image(
+                        bitmap = artworkBitmap,
+                        contentDescription = "Album artwork",
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, BorderMilled, RoundedCornerShape(10.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SignalOrange.copy(alpha = 0.14f))
+                            .border(1.dp, SignalOrange.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "♫",
+                            fontSize = 24.sp,
+                            color = SignalOrange,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
                 Column(
-                    modifier = Modifier.weight(1f, fill = false)
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    if (!sourceLabel.isNullOrBlank()) {
+                        Text(
+                            text = sourceLabel,
+                            fontFamily = GeneralSansFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            color = SignalOrange,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
                     Text(
-                        text = state.trackTitle.ifEmpty { "NO TRACK LOADED" },
+                        text = state.trackTitle.ifBlank { "No track selected" },
                         fontFamily = CabinetGroteskFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp,
@@ -145,9 +184,11 @@ fun TransportControlBar(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag(TransportControlBarTags.TRACK_TITLE)
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
+
                     Text(
-                        text = state.artist.ifEmpty { "UNKNOWN ARTIST" },
+                        text = state.artist.ifBlank {
+                            if (state.trackTitle.isBlank()) "Choose a song to begin" else "Unknown artist"
+                        },
                         fontFamily = GeneralSansFontFamily,
                         fontWeight = FontWeight.Normal,
                         fontSize = 13.sp,
@@ -158,9 +199,6 @@ fun TransportControlBar(
                     )
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
-
-                // Status Badge
                 PlaybackStatusBadge(
                     status = state.status,
                     isHost = state.isHost,
@@ -170,9 +208,7 @@ fun TransportControlBar(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // ================================================================
-            // Row 2: Progress Scrubber / Seekbar & Time Readouts
-            // ================================================================
+            // Row 2: Seek Scrubber / Progress Bar
             val durationMs = state.durationMs.coerceAtLeast(0L)
             val currentPosMs = state.currentPositionMs.coerceIn(0L, durationMs.coerceAtLeast(1L))
 
@@ -186,7 +222,6 @@ fun TransportControlBar(
             }.coerceIn(0f, 1f)
 
             if (state.isHost) {
-                // Interactive Scrubber for Session Host
                 Slider(
                     value = progressRatio,
                     onValueChange = { newRatio ->
@@ -195,36 +230,36 @@ fun TransportControlBar(
                     },
                     onValueChangeFinished = {
                         isUserDragging = false
-                        val targetMs = (dragPositionRatio * durationMs).toLong()
-                        onSeek(targetMs)
+                        onSeek((dragPositionRatio * durationMs).toLong())
                     },
+                    enabled = durationMs > 0L,
                     colors = SliderDefaults.colors(
                         thumbColor = SignalOrange,
                         activeTrackColor = SignalOrange,
                         inactiveTrackColor = SurfaceRecessed,
                         disabledThumbColor = TextDim,
-                        disabledActiveTrackColor = TextDim,
+                        disabledActiveTrackColor = BorderMilled,
                         disabledInactiveTrackColor = SurfaceRecessed
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(28.dp)
+                        .height(32.dp)
                         .testTag(TransportControlBarTags.PROGRESS_SLIDER)
                 )
             } else {
-                // Non-interactive synchronized progress bar for Client / Peer nodes
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(8.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(SurfaceRecessed)
-                        .border(1.dp, BorderMilled, RoundedCornerShape(4.dp))
                         .testTag(TransportControlBarTags.PROGRESS_BAR)
                 ) {
                     LinearProgressIndicator(
                         progress = { progressRatio },
-                        modifier = Modifier.fillMaxWidth().height(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp),
                         color = SyncGreen,
                         trackColor = Color.Transparent
                     )
@@ -233,137 +268,126 @@ fun TransportControlBar(
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            // Time Readout: mm:ss / mm:ss formatted in JetBrains Mono
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val displayPosMs = if (isUserDragging) {
-                    (dragPositionRatio * durationMs).toLong()
-                } else {
-                    currentPosMs
-                }
-
+                val displayPosMs = if (isUserDragging) (dragPositionRatio * durationMs).toLong() else currentPosMs
                 Text(
                     text = "${formatDurationMs(displayPosMs)} / ${formatDurationMs(durationMs)}",
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.Medium,
                     fontSize = 12.sp,
-                    color = TextBone,
+                    color = TextMuted,
                     modifier = Modifier.testTag(TransportControlBarTags.TIME_READOUT)
                 )
 
                 if (!state.isHost) {
                     Text(
-                        text = "HOST SYNCED",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        color = SyncGreen,
-                        letterSpacing = 0.08.sp
+                        text = "Synced with host",
+                        fontFamily = GeneralSansFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                        color = SyncGreen
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // ================================================================
-            // Row 3: Tactile Hardware Keycap Transport Controls
-            // ================================================================
+            // Row 3: Playback Buttons (single-line labels, >=48dp touch targets)
             if (state.isHost) {
+                val isPlaying = state.isPlaying
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Play/Pause Keycap Button
-                    val isPlaying = state.isPlaying
                     TactileKeycapButton(
-                        onClick = {
-                            if (isPlaying) {
-                                onPause()
-                            } else {
-                                onPlay()
-                            }
-                        },
+                        onClick = { if (isPlaying) onPause() else onPlay() },
                         variant = TactileButtonVariant.PRIMARY,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                         modifier = Modifier
-                            .weight(1.5f)
+                            .weight(1.6f)
+                            .height(48.dp)
                             .testTag(TransportControlBarTags.PLAY_PAUSE_BUTTON)
                     ) {
                         Text(
-                            text = if (isPlaying) "[ PAUSE ]" else "[ PLAY ]",
-                            fontFamily = JetBrainsMonoFontFamily,
+                            text = if (isPlaying) "Pause" else "Play",
+                            fontFamily = GeneralSansFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            letterSpacing = 0.04.sp
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
-                    // Seek -10s
                     TactileKeycapButton(
-                        onClick = {
-                            val newPos = (state.currentPositionMs - 10_000L).coerceAtLeast(0L)
-                            onSeek(newPos)
-                        },
+                        onClick = { onSeek((state.currentPositionMs - 10_000L).coerceAtLeast(0L)) },
                         variant = TactileButtonVariant.SURFACE,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.95f)
+                            .height(48.dp)
                             .testTag(TransportControlBarTags.SEEK_BACKWARD_BUTTON)
                     ) {
                         Text(
                             text = "-10s",
-                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFamily = GeneralSansFontFamily,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
-                    // Seek +10s
                     TactileKeycapButton(
-                        onClick = {
-                            val newPos = (state.currentPositionMs + 10_000L).coerceAtMost(durationMs)
-                            onSeek(newPos)
-                        },
+                        onClick = { onSeek((state.currentPositionMs + 10_000L).coerceAtMost(durationMs)) },
                         variant = TactileButtonVariant.SURFACE,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.95f)
+                            .height(48.dp)
                             .testTag(TransportControlBarTags.SEEK_FORWARD_BUTTON)
                     ) {
                         Text(
                             text = "+10s",
-                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFamily = GeneralSansFontFamily,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
-                    // Stop Keycap Button
                     TactileKeycapButton(
                         onClick = onStop,
                         variant = TactileButtonVariant.DESTRUCTIVE,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(1.0f)
+                            .height(48.dp)
                             .testTag(TransportControlBarTags.STOP_BUTTON)
                     ) {
                         Text(
-                            text = "STOP",
-                            fontFamily = JetBrainsMonoFontFamily,
+                            text = "Stop",
+                            fontFamily = GeneralSansFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
             } else {
-                // Client / Peer Node Display Banner
                 Surface(
                     color = SurfaceElevated,
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, BorderMilled),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -372,24 +396,23 @@ fun TransportControlBar(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(SyncGreen)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "CONTROLLED BY SESSION HOST",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            color = SyncGreen,
-                            letterSpacing = 0.06.sp
+                            text = "Playback is controlled by the room host",
+                            fontFamily = GeneralSansFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            color = TextBone
                         )
                     }
                 }
@@ -399,7 +422,7 @@ fun TransportControlBar(
 }
 
 /**
- * Tactical badge displaying the current playback and sync status.
+ * Compact status pill for playback state.
  */
 @Composable
 fun PlaybackStatusBadge(
@@ -409,59 +432,45 @@ fun PlaybackStatusBadge(
 ) {
     val (label, accentColor) = when {
         !isHost && (status == TransportStatus.PLAYING || status == TransportStatus.SYNCED_TO_HOST) -> {
-            "SYNCED TO HOST" to SyncGreen
+            "Synced" to SyncGreen
         }
-        status == TransportStatus.PLAYING -> {
-            "PLAYING" to SyncGreen
-        }
-        status == TransportStatus.PAUSED -> {
-            "PAUSED" to SyncAmber
-        }
-        status == TransportStatus.BUFFERING -> {
-            "BUFFERING" to SyncAmber
-        }
-        status == TransportStatus.STOPPED -> {
-            "STOPPED" to TextDim
-        }
-        else -> {
-            "IDLE" to TextDim
-        }
+        status == TransportStatus.PLAYING -> "Playing" to SyncGreen
+        status == TransportStatus.PAUSED -> "Paused" to SyncAmber
+        status == TransportStatus.BUFFERING -> "Loading" to SyncAmber
+        status == TransportStatus.STOPPED -> "Stopped" to TextDim
+        else -> "Ready" to TextMuted
     }
 
     Surface(
-        color = SurfaceRecessed,
-        shape = RoundedCornerShape(3.dp),
-        border = BorderStroke(1.dp, BorderMilled),
+        color = accentColor.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(10.dp),
         modifier = modifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
+                    .clip(CircleShape)
                     .background(accentColor)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
-                fontFamily = JetBrainsMonoFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 10.sp,
+                fontFamily = GeneralSansFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.sp,
                 color = accentColor,
-                letterSpacing = 0.06.sp
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
 }
 
-// ============================================================================
-// Compose Previews
-// ============================================================================
-
-@Preview(name = "Host Playing", showBackground = true, backgroundColor = 0xFF0B0C0E)
+@Preview(name = "Now Playing - Host", showBackground = true, backgroundColor = 0xFF0B0C0E)
 @Composable
 private fun PreviewTransportControlBarHostPlaying() {
     RoomBeatTheme {
@@ -470,54 +479,11 @@ private fun PreviewTransportControlBarHostPlaying() {
                 status = TransportStatus.PLAYING,
                 currentPositionMs = 84_000L,
                 durationMs = 215_000L,
-                trackTitle = "Midnight Resonance - NDK Mix",
-                artist = "RoomBeat Sound Collective",
+                trackTitle = "Blue Hair",
+                artist = "TV Girl",
                 isHost = true
             ),
-            onPlay = {},
-            onPause = {},
-            onSeek = {},
-            onStop = {},
-            modifier = Modifier.padding(16.dp)
-        )
-    }
-}
-
-@Preview(name = "Host Paused", showBackground = true, backgroundColor = 0xFF0B0C0E)
-@Composable
-private fun PreviewTransportControlBarHostPaused() {
-    RoomBeatTheme {
-        TransportControlBar(
-            state = TransportState(
-                status = TransportStatus.PAUSED,
-                currentPositionMs = 45_000L,
-                durationMs = 180_000L,
-                trackTitle = "Modular Drift",
-                artist = "Elektron Syntakt",
-                isHost = true
-            ),
-            onPlay = {},
-            onPause = {},
-            onSeek = {},
-            onStop = {},
-            modifier = Modifier.padding(16.dp)
-        )
-    }
-}
-
-@Preview(name = "Client Synced", showBackground = true, backgroundColor = 0xFF0B0C0E)
-@Composable
-private fun PreviewTransportControlBarClientSynced() {
-    RoomBeatTheme {
-        TransportControlBar(
-            state = TransportState(
-                status = TransportStatus.SYNCED_TO_HOST,
-                currentPositionMs = 112_000L,
-                durationMs = 240_000L,
-                trackTitle = "Midnight Resonance - NDK Mix",
-                artist = "RoomBeat Sound Collective",
-                isHost = false
-            ),
+            sourceLabel = "Local Music",
             onPlay = {},
             onPause = {},
             onSeek = {},

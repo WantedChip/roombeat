@@ -1,4 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">RoomBeat</string>
+    <string name="home_tagline">Sync music across phones nearby</string>
+    <string name="home_local_badge">Ready</string>
+    <string name="home_lan_title">Same Wi-Fi or Hotspot</string>
+    <string name="home_lan_subtitle">Turn nearby phones into one big speaker over your Wi-Fi or phone hotspot. No internet or account needed.</string>
+    <string name="action_create_room">Create Room</string>
+    <string name="action_join_room">Join Room</string>
+    <string name="home_coming_soon_badge">Coming Soon</string>
+    <string name="home_remote_title">Listen Across the Internet</string>
+    <string name="home_remote_subtitle">Connect phones on different networks from anywhere.</string>
+    <string name="action_coming_soon">Coming Soon</string>
+    <string name="home_trust_local">Local Wi-Fi</string>
+    <string name="home_trust_no_account">No Account</string>
+    <string name="home_trust_private">Private</string>
 </resources>

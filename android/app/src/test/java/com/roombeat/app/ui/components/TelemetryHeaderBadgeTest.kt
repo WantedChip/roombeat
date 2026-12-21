@@ -4,7 +4,6 @@ import com.roombeat.app.ui.theme.SyncAmber
 import com.roombeat.app.ui.theme.SyncGreen
 import com.roombeat.app.ui.theme.SyncRed
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -13,63 +12,56 @@ class TelemetryHeaderBadgeTest {
     @Test
     fun testDefaultStreamTelemetryValues() {
         val telemetry = StreamTelemetry()
-        assertEquals("OPUS 128k", telemetry.codec)
+        assertEquals("HD Audio", telemetry.codec)
         assertEquals(48_000, telemetry.sampleRateHz)
         assertEquals(20, telemetry.frameDurationMs)
-        assertEquals(0.2, telemetry.driftMs, 0.001)
+        assertEquals(0.0, telemetry.driftMs, 0.001)
         assertEquals(0.0, telemetry.packetLossPercent, 0.001)
-        assertEquals("ROOMBEAT RIG", telemetry.roomName)
+        assertEquals("RoomBeat", telemetry.roomName)
         assertEquals(1, telemetry.peerCount)
         assertTrue(telemetry.isLocked)
-        assertEquals("ACTIVE", telemetry.connectionStatus)
+        assertEquals("Live", telemetry.connectionStatus)
     }
 
     @Test
-    fun testFormattedStreamTelemetryStandardString() {
-        val telemetry = StreamTelemetry(
-            sampleRateHz = 48_000,
-            frameDurationMs = 20,
-            driftMs = 0.2,
-            packetLossPercent = 0.0
-        )
-        val formatted = telemetry.formattedStreamTelemetry
-        assertEquals("LIVE OPUS STREAM · 48kHz / 20ms · ±0.2ms DRIFT · 0.0% LOSS", formatted)
+    fun testSpeakerCountPluralization() {
+        assertEquals("1 speaker", StreamTelemetry(peerCount = 1).speakerCountLabel)
+        assertEquals("2 speakers", StreamTelemetry(peerCount = 2).speakerCountLabel)
+        assertEquals("5 speakers", StreamTelemetry(peerCount = 5).speakerCountLabel)
     }
 
     @Test
-    fun testFormattedStreamTelemetryWithCustomValues() {
-        val telemetry = StreamTelemetry(
-            sampleRateHz = 44_100,
-            frameDurationMs = 10,
-            driftMs = -0.5,
-            packetLossPercent = 1.2
+    fun testFormattedStreamTelemetrySoloAndMultiSpeaker() {
+        assertEquals(
+            "Playing on this phone",
+            StreamTelemetry(peerCount = 1).formattedStreamTelemetry
         )
-        val formatted = telemetry.formattedStreamTelemetry
-        assertEquals("LIVE OPUS STREAM · 44kHz / 10ms · ±0.5ms DRIFT · 1.2% LOSS", formatted)
+        assertEquals(
+            "Speakers in sync · ±0.4 ms",
+            StreamTelemetry(peerCount = 3, driftMs = 0.4, packetLossPercent = 0.0).formattedStreamTelemetry
+        )
+        assertEquals(
+            "Re-syncing speakers…",
+            StreamTelemetry(peerCount = 3, driftMs = 2.0, packetLossPercent = 0.0).formattedStreamTelemetry
+        )
+        assertEquals(
+            "Weak Wi-Fi signal · Move closer or use Hotspot",
+            StreamTelemetry(peerCount = 3, driftMs = 0.3, packetLossPercent = 3.5).formattedStreamTelemetry
+        )
     }
 
     @Test
     fun testFormattedDriftOutput() {
-        val positive = StreamTelemetry(driftMs = 0.4)
-        assertEquals("±0.4ms", positive.formattedDrift)
-
-        val negative = StreamTelemetry(driftMs = -1.2)
-        assertEquals("±1.2ms", negative.formattedDrift)
+        assertEquals("±0.4ms", StreamTelemetry(driftMs = 0.4).formattedDrift)
+        assertEquals("±1.2ms", StreamTelemetry(driftMs = -1.2).formattedDrift)
     }
 
     @Test
     fun testDriftStatusColorMapping() {
-        // Locked / Normal drift (<= 1.5ms and loss <= 2%)
-        val normal = StreamTelemetry(driftMs = 0.3, packetLossPercent = 0.0)
-        assertEquals(SyncGreen, normal.driftStatusColor)
-
-        // Warning drift (> 1.5ms)
-        val warningDrift = StreamTelemetry(driftMs = 1.8, packetLossPercent = 0.0)
-        assertEquals(SyncAmber, warningDrift.driftStatusColor)
-
-        // Error packet loss (> 2.0%)
-        val errorLoss = StreamTelemetry(driftMs = 0.3, packetLossPercent = 2.5)
-        assertEquals(SyncRed, errorLoss.driftStatusColor)
+        assertEquals(SyncGreen, StreamTelemetry(peerCount = 1, driftMs = 5.0, packetLossPercent = 10.0).driftStatusColor)
+        assertEquals(SyncGreen, StreamTelemetry(peerCount = 3, driftMs = 0.3, packetLossPercent = 0.0).driftStatusColor)
+        assertEquals(SyncAmber, StreamTelemetry(peerCount = 3, driftMs = 1.8, packetLossPercent = 0.0).driftStatusColor)
+        assertEquals(SyncRed, StreamTelemetry(peerCount = 3, driftMs = 0.3, packetLossPercent = 2.5).driftStatusColor)
     }
 
     @Test

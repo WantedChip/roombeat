@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,8 +46,8 @@ import com.roombeat.app.ui.theme.BorderMilled
 import com.roombeat.app.ui.theme.CabinetGroteskFontFamily
 import com.roombeat.app.ui.theme.ChassisBase
 import com.roombeat.app.ui.theme.GeneralSansFontFamily
-import com.roombeat.app.ui.theme.JetBrainsMonoFontFamily
 import com.roombeat.app.ui.theme.SignalOrange
+import com.roombeat.app.ui.theme.SpotifyGreen
 import com.roombeat.app.ui.theme.SurfaceElevated
 import com.roombeat.app.ui.theme.SurfacePanel
 import com.roombeat.app.ui.theme.SurfaceRecessed
@@ -58,7 +59,7 @@ import com.roombeat.app.ui.theme.TextDim
 import com.roombeat.app.ui.theme.TextMuted
 
 /**
- * State holder for managing [SpotifyTrackSelectorSheet] visibility, URI input, validation, and sample tracks.
+ * State holder for managing [SpotifyTrackSelectorSheet] visibility, link input, and validation.
  */
 class SpotifyTrackSelectorSheetState(
     initialOpen: Boolean = false,
@@ -100,7 +101,7 @@ class SpotifyTrackSelectorSheetState(
     }
 
     fun showPremiumWarning(message: String? = null) {
-        premiumWarningMessage = message ?: "Spotify Premium is required for on-demand track selection and multi-device synchronization."
+        premiumWarningMessage = message ?: "Spotify Premium is required to pick specific songs across connected phones."
         isPremiumWarningVisible = true
     }
 
@@ -110,9 +111,6 @@ class SpotifyTrackSelectorSheetState(
     }
 }
 
-/**
- * Creates and remembers a [SpotifyTrackSelectorSheetState] instance.
- */
 @Composable
 fun rememberSpotifyTrackSelectorSheetState(
     initialOpen: Boolean = false,
@@ -122,15 +120,7 @@ fun rememberSpotifyTrackSelectorSheetState(
 }
 
 /**
- * Tactile Acoustic Industrial bottom sheet allowing the host to enter a Spotify URI/URL,
- * validate formats, browse curated sample tracks, and dispatch synchronized play (Sub-phase v0.7.1).
- *
- * Adheres strictly to the RoomBeat design system:
- * - Deep obsidian chassis (#0B0C0E) and module surface panel (#13151A)
- * - Precision milled border (#262A35) and active border (#3E4454)
- * - High-voltage Signal Orange action triggers (#FF5500) with sharp 4px/6px corners (no generic pills)
- * - Typographic hierarchy: Cabinet Grotesk, General Sans, JetBrains Mono
- * - Phosphor Green (#00E599) sync/valid indicators and Amber (#FFB800) Non-Premium warning banner
+ * Bottom sheet for pasting a Spotify song link or picking a quick track to play together.
  */
 @Composable
 fun SpotifyTrackSelectorSheet(
@@ -161,7 +151,6 @@ fun SpotifyTrackSelectorSheet(
             dismissOnClickOutside = true
         )
     ) {
-        // Scrim background
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -170,23 +159,21 @@ fun SpotifyTrackSelectorSheet(
                 .testTag("spotify_track_selector_scrim"),
             contentAlignment = Alignment.BottomCenter
         ) {
-            // Sheet Panel Container
             Surface(
                 modifier = modifier
                     .fillMaxWidth()
-                    .clickable(enabled = false) {} // Prevent click-through
+                    .clickable(enabled = false) {}
                     .testTag("spotify_track_selector_sheet"),
-                shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                 color = ChassisBase,
                 border = BorderStroke(1.dp, BorderMilled)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Drag Handle / Milled Seam
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
@@ -194,7 +181,6 @@ fun SpotifyTrackSelectorSheet(
                             .background(BorderMilled, RoundedCornerShape(2.dp))
                     )
 
-                    // Header Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -202,52 +188,44 @@ fun SpotifyTrackSelectorSheet(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
                             StatusBeacon(
-                                status = if (isSpotifyConnected) BeaconStatus.LOCKED else BeaconStatus.ERROR
+                                status = if (isSpotifyConnected) BeaconStatus.LOCKED else BeaconStatus.ERROR,
+                                size = 8.dp
                             )
                             Column {
                                 Text(
-                                    text = "SPOTIFY CONTENT DISPATCHER",
+                                    text = "Play from Spotify",
                                     color = TextBone,
                                     fontFamily = CabinetGroteskFontFamily,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = (-0.015).sp
+                                    fontSize = 18.sp
                                 )
                                 Text(
-                                    text = "MODULE 03 · SYNCHRONIZED TRACK INGEST",
-                                    color = TextDim,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    letterSpacing = 0.02.sp
+                                    text = "Paste a Spotify link or choose a song below",
+                                    color = TextMuted,
+                                    fontFamily = GeneralSansFontFamily,
+                                    fontSize = 12.sp
                                 )
                             }
                         }
 
-                        // Close Keycap
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = SurfacePanel,
-                            border = BorderStroke(1.dp, BorderMilled),
-                            modifier = Modifier
-                                .clickable { onDismiss() }
-                                .testTag("spotify_sheet_close_button")
+                        TactileKeycapButton(
+                            onClick = onDismiss,
+                            variant = TactileButtonVariant.SURFACE,
+                            cornerRadius = 10.dp,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("spotify_sheet_close_button")
                         ) {
-                            Text(
-                                text = "✕",
-                                color = TextBone,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Text(text = "Close", maxLines = 1, softWrap = false)
                         }
                     }
 
-                    // Non-Premium Warning Card (if detected)
                     if (isPremiumWarningVisible) {
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = SurfaceRecessed,
                             border = BorderStroke(1.dp, SyncAmber),
                             modifier = Modifier
@@ -255,27 +233,23 @@ fun SpotifyTrackSelectorSheet(
                                 .testTag("spotify_premium_warning_card")
                         ) {
                             Column(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    StatusBeacon(status = BeaconStatus.WARNING)
-                                    Text(
-                                        text = "SPOTIFY PREMIUM RESTRICTION",
-                                        color = SyncAmber,
-                                        fontFamily = CabinetGroteskFontFamily,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                                Text(
+                                    text = "Spotify Premium needed",
+                                    color = SyncAmber,
+                                    fontFamily = CabinetGroteskFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp
+                                )
 
                                 Text(
                                     text = premiumWarningMessage
-                                        ?: "Spotify Free accounts restrict on-demand track selection and remote seeking. Use Spotify Premium or switch to System App Audio Capture.",
+                                        ?: "Spotify Free accounts can't pick specific songs remotely. Upgrade to Premium or share audio via Other Apps.",
                                     color = TextMuted,
                                     fontFamily = GeneralSansFontFamily,
+                                    fontSize = 13.sp,
                                     lineHeight = 18.sp
                                 )
 
@@ -285,7 +259,7 @@ fun SpotifyTrackSelectorSheet(
                                 ) {
                                     if (onSwitchToSystemCapture != null) {
                                         Surface(
-                                            shape = RoundedCornerShape(4.dp),
+                                            shape = RoundedCornerShape(10.dp),
                                             color = SignalOrange,
                                             modifier = Modifier
                                                 .weight(1f)
@@ -293,18 +267,19 @@ fun SpotifyTrackSelectorSheet(
                                                 .testTag("spotify_switch_to_capture_button")
                                         ) {
                                             Text(
-                                                text = "USE SYSTEM CAPTURE",
+                                                text = "Use Other Apps",
                                                 color = ChassisBase,
                                                 fontFamily = GeneralSansFontFamily,
                                                 fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(vertical = 8.dp),
-                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                                fontSize = 13.sp,
+                                                modifier = Modifier.padding(vertical = 10.dp),
+                                                textAlign = TextAlign.Center
                                             )
                                         }
                                     }
 
                                     Surface(
-                                        shape = RoundedCornerShape(4.dp),
+                                        shape = RoundedCornerShape(10.dp),
                                         color = SurfaceElevated,
                                         border = BorderStroke(1.dp, BorderMilled),
                                         modifier = Modifier
@@ -312,11 +287,12 @@ fun SpotifyTrackSelectorSheet(
                                             .testTag("spotify_dismiss_premium_warning_button")
                                     ) {
                                         Text(
-                                            text = "DISMISS",
+                                            text = "Dismiss",
                                             color = TextBone,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                            fontFamily = GeneralSansFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                                         )
                                     }
                                 }
@@ -324,21 +300,18 @@ fun SpotifyTrackSelectorSheet(
                         }
                     }
 
-                    // URI / Link Input Section
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    // Link Input
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "TRACK URI OR WEB LINK",
+                            text = "Spotify link",
                             color = TextMuted,
-                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFamily = GeneralSansFontFamily,
                             fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.04.sp
+                            fontSize = 12.sp
                         )
 
-                        // Recessed Input Box
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
+                            shape = RoundedCornerShape(10.dp),
                             color = SurfaceRecessed,
                             border = BorderStroke(
                                 1.dp,
@@ -353,18 +326,17 @@ fun SpotifyTrackSelectorSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Box(
-                                    modifier = Modifier.weight(1f)
-                                ) {
+                                Box(modifier = Modifier.weight(1f)) {
                                     if (inputUri.isEmpty()) {
                                         Text(
-                                            text = "spotify:track:... or open.spotify.com/track/...",
+                                            text = "Paste open.spotify.com/track/...",
                                             color = TextDim,
-                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontFamily = GeneralSansFontFamily,
+                                            fontSize = 14.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -375,10 +347,11 @@ fun SpotifyTrackSelectorSheet(
                                         onValueChange = onInputChanged,
                                         textStyle = androidx.compose.ui.text.TextStyle(
                                             color = TextBone,
-                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontFamily = GeneralSansFontFamily,
+                                            fontSize = 14.sp,
                                             fontWeight = FontWeight.Medium
                                         ),
-                                        cursorBrush = SolidColor(SignalOrange),
+                                        cursorBrush = SolidColor(SpotifyGreen),
                                         singleLine = true,
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -388,7 +361,7 @@ fun SpotifyTrackSelectorSheet(
 
                                 if (inputUri.isNotEmpty()) {
                                     Surface(
-                                        shape = RoundedCornerShape(3.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         color = SurfaceElevated,
                                         border = BorderStroke(1.dp, BorderMilled),
                                         modifier = Modifier
@@ -396,76 +369,49 @@ fun SpotifyTrackSelectorSheet(
                                             .testTag("spotify_clear_input_button")
                                     ) {
                                         Text(
-                                            text = "CLR",
-                                            color = TextDim,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            text = "Clear",
+                                            color = TextMuted,
+                                            fontFamily = GeneralSansFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }
                                 }
                             }
                         }
 
-                        // Validation Status Chip
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            when {
-                                inputUri.isEmpty() -> {
-                                    Text(
-                                        text = "STATUS: WAITING FOR URI",
-                                        color = TextDim,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        letterSpacing = 0.02.sp
-                                    )
-                                }
-                                isValid -> {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "●",
-                                            color = SyncGreen,
-                                            fontFamily = JetBrainsMonoFontFamily
-                                        )
-                                        Text(
-                                            text = "VALID TRACK URI",
-                                            color = SyncGreen,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.02.sp
-                                        )
-                                    }
-                                }
-                                else -> {
-                                    val reason = (parsedResult as? SpotifyUriResult.Invalid)?.reason ?: "Invalid format"
-                                    Text(
-                                        text = "⚠ $reason",
-                                        color = SyncRed,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        letterSpacing = 0.02.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                        if (inputUri.isNotEmpty()) {
+                            if (isValid) {
+                                Text(
+                                    text = "Ready to play",
+                                    color = SyncGreen,
+                                    fontFamily = GeneralSansFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp
+                                )
+                            } else {
+                                val reason = (parsedResult as? SpotifyUriResult.Invalid)?.reason ?: "Please enter a valid Spotify link"
+                                Text(
+                                    text = reason,
+                                    color = SyncRed,
+                                    fontFamily = GeneralSansFontFamily,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
 
-                    // High-Voltage Dispatch Button
+                    // Play button
                     Surface(
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = if (isValid) SignalOrange else SurfaceElevated,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isValid) SignalOrange else BorderMilled
-                        ),
+                        border = BorderStroke(1.dp, if (isValid) SignalOrange else BorderMilled),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(50.dp)
                             .clickable(enabled = isValid) {
                                 if (canonicalUri != null) {
                                     onPlayTriggered(canonicalUri)
@@ -473,37 +419,25 @@ fun SpotifyTrackSelectorSheet(
                             }
                             .testTag("spotify_dispatch_play_button")
                     ) {
-                        Column(
-                            modifier = Modifier.padding(vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = "DISPATCH SYNCHRONIZED PLAY",
+                                text = "Play on All Speakers",
                                 color = if (isValid) ChassisBase else TextDim,
-                                fontFamily = CabinetGroteskFontFamily,
+                                fontFamily = GeneralSansFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.04.sp
-                            )
-                            Text(
-                                text = "LEAD TIME: 400ms · MONOTONIC PRESENTATION CLOCK",
-                                color = if (isValid) ChassisBase.copy(alpha = 0.75f) else TextDim,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Medium
+                                fontSize = 15.sp
                             )
                         }
                     }
 
-                    // Curated Sample Tracks Section
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    // Quick pick list
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "CURATED SAMPLE TRACKS (INSTANT TEST)",
+                            text = "Quick picks",
                             color = TextMuted,
-                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFamily = GeneralSansFontFamily,
                             fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.04.sp
+                            fontSize = 12.sp
                         )
 
                         LazyColumn(
@@ -516,7 +450,7 @@ fun SpotifyTrackSelectorSheet(
                         ) {
                             items(sampleTracks) { track ->
                                 Surface(
-                                    shape = RoundedCornerShape(6.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     color = SurfacePanel,
                                     border = BorderStroke(
                                         1.dp,
@@ -530,18 +464,17 @@ fun SpotifyTrackSelectorSheet(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f)
-                                        ) {
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = track.title,
                                                 color = TextBone,
                                                 fontFamily = GeneralSansFontFamily,
                                                 fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -549,6 +482,7 @@ fun SpotifyTrackSelectorSheet(
                                                 text = track.artist,
                                                 color = TextMuted,
                                                 fontFamily = GeneralSansFontFamily,
+                                                fontSize = 12.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -557,19 +491,18 @@ fun SpotifyTrackSelectorSheet(
                                         Spacer(modifier = Modifier.width(8.dp))
 
                                         Surface(
-                                            shape = RoundedCornerShape(3.dp),
+                                            shape = RoundedCornerShape(8.dp),
                                             color = if (inputUri == track.uri) SignalOrange else SurfaceElevated,
                                             border = BorderStroke(1.dp, BorderMilled),
-                                            modifier = Modifier.clickable {
-                                                onInputChanged(track.uri)
-                                            }
+                                            modifier = Modifier.clickable { onInputChanged(track.uri) }
                                         ) {
                                             Text(
-                                                text = if (inputUri == track.uri) "CUE" else "SELECT",
+                                                text = if (inputUri == track.uri) "Selected" else "Pick",
                                                 color = if (inputUri == track.uri) ChassisBase else TextBone,
-                                                fontFamily = JetBrainsMonoFontFamily,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                fontFamily = GeneralSansFontFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 12.sp,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                             )
                                         }
                                     }

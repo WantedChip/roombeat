@@ -23,8 +23,7 @@ enum class TelemetrySize {
 }
 
 /**
- * Technical telemetry readout component utilizing JetBrains Mono.
- * Used for NTP clock drift, sample rates, buffer depth, and room PINs.
+ * Compact numeric readout component for metrics and room codes.
  */
 @Composable
 fun TelemetryReadout(

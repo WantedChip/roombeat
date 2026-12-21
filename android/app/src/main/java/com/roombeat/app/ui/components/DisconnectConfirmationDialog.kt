@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,13 +31,11 @@ import com.roombeat.app.ui.theme.BorderActive
 import com.roombeat.app.ui.theme.BorderMilled
 import com.roombeat.app.ui.theme.CabinetGroteskFontFamily
 import com.roombeat.app.ui.theme.GeneralSansFontFamily
-import com.roombeat.app.ui.theme.JetBrainsMonoFontFamily
 import com.roombeat.app.ui.theme.RoomBeatTheme
 import com.roombeat.app.ui.theme.SurfacePanel
 import com.roombeat.app.ui.theme.SurfaceRecessed
 import com.roombeat.app.ui.theme.SyncAmber
 import com.roombeat.app.ui.theme.SyncGreen
-import com.roombeat.app.ui.theme.SyncRed
 import com.roombeat.app.ui.theme.TextBone
 import com.roombeat.app.ui.theme.TextMuted
 
@@ -53,19 +52,7 @@ object DisconnectConfirmationDialogTags {
 }
 
 /**
- * High-contrast hardware confirmation modal for session teardown and peer departure.
- *
- * Adheres strictly to the Tactile Acoustic Industrial design system:
- * - Module Surface `#13151A`, milled border `#262A35` / `#3E4454`.
- * - Destruct trigger: `#FF334B` ([SyncRed]).
- * - Typography: [CabinetGroteskFontFamily] for headers, [GeneralSansFontFamily] for warning copy,
- *   and [JetBrainsMonoFontFamily] for keycaps and node counts.
- *
- * @param isHost Whether the local device is the session host (displays "Disconnect All Nodes?")
- *               or a peer (displays "Leave Session?").
- * @param nodeCount Total number of participating devices in the session.
- * @param onConfirm Callback executed when teardown is confirmed.
- * @param onDismiss Callback executed when teardown is cancelled.
+ * Clean confirmation dialog when ending a room or leaving as a speaker.
  */
 @Composable
 fun DisconnectConfirmationDialog(
@@ -78,9 +65,11 @@ fun DisconnectConfirmationDialog(
     confirmTag: String = DisconnectConfirmationDialogTags.CONFIRM_BUTTON,
     cancelTag: String = DisconnectConfirmationDialogTags.CANCEL_BUTTON
 ) {
+    val speakerLabel = if (nodeCount == 1) "1 speaker" else "$nodeCount speakers"
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(16.dp),
             color = SurfacePanel,
             border = BorderStroke(1.dp, BorderActive),
             modifier = modifier
@@ -90,32 +79,28 @@ fun DisconnectConfirmationDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp),
+                    .padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Header Title
                 Text(
-                    text = if (isHost) "DISCONNECT ALL NODES?" else "LEAVE SESSION?",
+                    text = if (isHost) "End this room?" else "Leave this room?",
                     fontFamily = CabinetGroteskFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
+                    fontSize = 21.sp,
                     color = TextBone,
                     modifier = Modifier.testTag(DisconnectConfirmationDialogTags.TITLE)
                 )
 
-                // Host node count readout badge
                 if (isHost && nodeCount > 0) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(SurfaceRecessed, RoundedCornerShape(4.dp))
-                            .border(BorderStroke(1.dp, BorderMilled), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .background(SurfaceRecessed, RoundedCornerShape(10.dp))
+                            .border(BorderStroke(1.dp, BorderMilled), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                             .testTag(DisconnectConfirmationDialogTags.NODE_COUNT)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
                                     .size(7.dp)
@@ -123,70 +108,64 @@ fun DisconnectConfirmationDialog(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "$nodeCount ACTIVE NODE${if (nodeCount == 1) "" else "S"} IN SESSION",
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                color = TextBone,
-                                letterSpacing = 0.05.sp
+                                text = "$speakerLabel connected",
+                                fontFamily = GeneralSansFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = TextBone
                             )
                         }
                     }
                 }
 
-                // Warning Details Body
                 Text(
                     text = if (isHost) {
-                        "This will immediately terminate playback, stop audio streaming, and disconnect all participating phone nodes from the room."
+                        "Music will stop and all connected phones will return to the home screen."
                     } else {
-                        "This will disconnect your device from the room, stop local audio playback, and return to mode selection."
+                        "This phone will stop playing and return to the home screen."
                     },
                     fontFamily = GeneralSansFontFamily,
-                    fontWeight = FontWeight.Normal,
                     fontSize = 14.sp,
                     color = TextMuted,
                     lineHeight = 20.sp,
                     modifier = Modifier.testTag(DisconnectConfirmationDialogTags.MESSAGE)
                 )
 
-                // Tactile Action Buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Cancel Button
                     TactileKeycapButton(
                         onClick = onDismiss,
                         variant = TactileButtonVariant.SURFACE,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .height(48.dp)
                             .testTag(cancelTag)
                     ) {
                         Text(
-                            text = "[ CANCEL ]",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            letterSpacing = 0.04.sp
+                            text = "Cancel",
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
-                    // Confirm Disconnect Button (Destructive red trigger)
                     TactileKeycapButton(
                         onClick = onConfirm,
                         variant = TactileButtonVariant.DESTRUCTIVE,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .height(48.dp)
                             .testTag(confirmTag)
                     ) {
                         Text(
-                            text = if (isHost) "[ DISCONNECT ALL ]" else "[ LEAVE SESSION ]",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            letterSpacing = 0.04.sp
+                            text = if (isHost) "End Room" else "Leave",
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -195,27 +174,13 @@ fun DisconnectConfirmationDialog(
     }
 }
 
-
-@Preview(name = "Disconnect Dialog Host Preview", showBackground = true, backgroundColor = 0xFF0B0C0E)
+@Preview(name = "End Room Dialog", showBackground = true, backgroundColor = 0xFF0B0C0E)
 @Composable
 private fun PreviewDisconnectConfirmationDialogHost() {
     RoomBeatTheme {
         DisconnectConfirmationDialog(
             isHost = true,
             nodeCount = 4,
-            onConfirm = {},
-            onDismiss = {}
-        )
-    }
-}
-
-@Preview(name = "Disconnect Dialog Peer Preview", showBackground = true, backgroundColor = 0xFF0B0C0E)
-@Composable
-private fun PreviewDisconnectConfirmationDialogPeer() {
-    RoomBeatTheme {
-        DisconnectConfirmationDialog(
-            isHost = false,
-            nodeCount = 1,
             onConfirm = {},
             onDismiss = {}
         )

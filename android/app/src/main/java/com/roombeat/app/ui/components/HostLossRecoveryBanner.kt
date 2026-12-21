@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,12 +36,10 @@ import androidx.compose.ui.unit.sp
 import com.roombeat.app.ui.theme.BorderMilled
 import com.roombeat.app.ui.theme.CabinetGroteskFontFamily
 import com.roombeat.app.ui.theme.GeneralSansFontFamily
-import com.roombeat.app.ui.theme.JetBrainsMonoFontFamily
 import com.roombeat.app.ui.theme.RoomBeatTheme
 import com.roombeat.app.ui.theme.SurfacePanel
 import com.roombeat.app.ui.theme.SurfaceRecessed
 import com.roombeat.app.ui.theme.SyncAmber
-import com.roombeat.app.ui.theme.SyncRed
 import com.roombeat.app.ui.theme.TextBone
 import com.roombeat.app.ui.theme.TextMuted
 
@@ -57,20 +56,7 @@ object HostLossRecoveryBannerTags {
 }
 
 /**
- * High-visibility recovery banner displayed when a peer detects sudden host severance.
- *
- * Implements sub-phase v0.8.3:
- * - Alerts user: "Host connection lost — Attempt Reconnect or Return to Lobby".
- * - Shows connection attempt counter (`[ ATTEMPT 1 / 3 ]`).
- * - Informs that audio was cleanly faded out (50ms) without speaker clicks.
- * - Provides immediate tactile recovery triggers: [ RETRY CONNECTION ] and [ RETURN TO LOBBY ].
- *
- * @param attemptCount Current reconnection attempt number.
- * @param maxAttempts Maximum allowed reconnection attempts before permanent failure.
- * @param isReconnecting True if an active socket reconnection handshake is underway.
- * @param errorMessage Optional failure reason description.
- * @param onRetry Callback triggered when tapping retry.
- * @param onReturnToLobby Callback triggered when returning to lobby / mode select.
+ * Banner shown when a speaker temporarily loses contact with the room host.
  */
 @Composable
 fun HostLossRecoveryBanner(
@@ -94,7 +80,7 @@ fun HostLossRecoveryBanner(
     )
 
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(14.dp),
         color = SurfacePanel,
         border = BorderStroke(1.dp, SyncAmber),
         modifier = modifier
@@ -104,15 +90,13 @@ fun HostLossRecoveryBanner(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Header Row: Beacon, Title, and Attempt Badge
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Pulsing Amber Warning Beacon
                 Box(
                     modifier = Modifier
                         .size(10.dp)
@@ -122,92 +106,84 @@ fun HostLossRecoveryBanner(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                // Title
                 Text(
-                    text = "HOST CONNECTION LOST",
+                    text = "Lost connection to host",
                     fontFamily = CabinetGroteskFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
+                    fontSize = 16.sp,
                     color = TextBone,
                     modifier = Modifier
                         .weight(1f)
                         .testTag(HostLossRecoveryBannerTags.TITLE)
                 )
 
-                // Attempt Badge
                 Box(
                     modifier = Modifier
-                        .background(SurfaceRecessed, RoundedCornerShape(4.dp))
-                        .border(BorderStroke(1.dp, BorderMilled), RoundedCornerShape(4.dp))
+                        .background(SurfaceRecessed, RoundedCornerShape(8.dp))
+                        .border(BorderStroke(1.dp, BorderMilled), RoundedCornerShape(8.dp))
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                         .testTag(HostLossRecoveryBannerTags.ATTEMPT_COUNT)
                 ) {
                     Text(
                         text = if (isReconnecting) {
-                            "RECONNECTING..."
+                            "Reconnecting…"
                         } else {
-                            "ATTEMPT $attemptCount / $maxAttempts"
+                            "Try $attemptCount of $maxAttempts"
                         },
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp,
-                        color = SyncAmber,
-                        letterSpacing = 0.04.sp
+                        fontFamily = GeneralSansFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                        color = SyncAmber
                     )
                 }
             }
 
-            // Description / Status
             Text(
                 text = errorMessage
-                    ?: "Host connection lost — Attempt Reconnect or Return to Lobby. Audio faded out cleanly (50ms) to prevent clicks/pops.",
+                    ?: "Audio was paused safely. You can try reconnecting or go back to join another room.",
                 fontFamily = GeneralSansFontFamily,
-                fontWeight = FontWeight.Normal,
                 fontSize = 13.sp,
                 color = TextMuted,
-                lineHeight = 18.sp,
+                lineHeight = 19.sp,
                 modifier = Modifier.testTag(HostLossRecoveryBannerTags.STATUS)
             )
 
-            // Tactile Action Triggers
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Return to Lobby Button
                 TactileKeycapButton(
                     onClick = onReturnToLobby,
                     variant = TactileButtonVariant.SURFACE,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    cornerRadius = 10.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
+                        .height(48.dp)
                         .testTag(HostLossRecoveryBannerTags.RETURN_BUTTON)
                 ) {
                     Text(
-                        text = "[ RETURN TO LOBBY ]",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        letterSpacing = 0.04.sp
+                        text = "Back",
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
-                // Retry Connection Button
                 TactileKeycapButton(
                     onClick = onRetry,
                     enabled = !isReconnecting,
                     variant = TactileButtonVariant.PRIMARY,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    cornerRadius = 10.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(1.4f)
+                        .height(48.dp)
                         .testTag(HostLossRecoveryBannerTags.RETRY_BUTTON)
                 ) {
                     Text(
-                        text = if (isReconnecting) "[ RECONNECTING... ]" else "[ RETRY CONNECTION ]",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        letterSpacing = 0.04.sp
+                        text = if (isReconnecting) "Reconnecting…" else "Try Again",
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -215,7 +191,7 @@ fun HostLossRecoveryBanner(
     }
 }
 
-@Preview(name = "Host Loss Recovery Banner Normal", showBackground = true, backgroundColor = 0xFF0B0C0E)
+@Preview(name = "Host Loss Recovery Banner", showBackground = true, backgroundColor = 0xFF0B0C0E)
 @Composable
 private fun PreviewHostLossRecoveryBannerNormal() {
     RoomBeatTheme {
@@ -223,20 +199,6 @@ private fun PreviewHostLossRecoveryBannerNormal() {
             attemptCount = 1,
             maxAttempts = 3,
             isReconnecting = false,
-            onRetry = {},
-            onReturnToLobby = {}
-        )
-    }
-}
-
-@Preview(name = "Host Loss Recovery Banner Reconnecting", showBackground = true, backgroundColor = 0xFF0B0C0E)
-@Composable
-private fun PreviewHostLossRecoveryBannerReconnecting() {
-    RoomBeatTheme {
-        HostLossRecoveryBanner(
-            attemptCount = 2,
-            maxAttempts = 3,
-            isReconnecting = true,
             onRetry = {},
             onReturnToLobby = {}
         )
