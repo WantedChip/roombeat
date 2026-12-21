@@ -363,4 +363,17 @@ class LocalAudioDecoderTest {
 
         decoder.close()
     }
+
+    @Test
+    fun trackFormat_preservesCodecConfigBuffers() {
+        val csd0 = byteArrayOf(0x11, 0x90.toByte())
+        val format = AudioTrackFormat(
+            mimeType = "audio/mp4a-latm",
+            sampleRate = 44100,
+            channelCount = 2,
+            codecConfigBuffers = mapOf("csd-0" to csd0)
+        )
+        assertEquals(1, format.codecConfigBuffers.size)
+        assertTrue(csd0.contentEquals(format.codecConfigBuffers["csd-0"]))
+    }
 }

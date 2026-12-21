@@ -13,9 +13,27 @@ object SpotifyConstants {
 
     /**
      * Default Client ID for RoomBeat registered with Spotify Developer Dashboard.
+     * Must be replaced with a real 32-character hexadecimal Client ID for live device authorization.
      * Can be overridden per instance in [SpotifyRemoteManager].
      */
     const val DEFAULT_CLIENT_ID: String = "roombeat-android-client"
+
+    private val SPOTIFY_CLIENT_ID_REGEX = Regex("^[0-9a-fA-F]{32}$")
+
+    /**
+     * Returns true if [clientId] matches the 32-character hexadecimal format issued
+     * by the Spotify Developer Dashboard (and is not the unconfigured placeholder value).
+     */
+    fun isConfiguredClientId(clientId: String): Boolean {
+        val trimmed = clientId.trim()
+        return SPOTIFY_CLIENT_ID_REGEX.matches(trimmed)
+    }
+
+    /**
+     * Whether [DEFAULT_CLIENT_ID] is a configured Spotify Developer Dashboard Client ID.
+     */
+    val isClientIdConfigured: Boolean
+        get() = isConfiguredClientId(DEFAULT_CLIENT_ID)
 
     /**
      * Custom redirect URI matching the AndroidManifest intent-filter.

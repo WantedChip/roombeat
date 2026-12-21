@@ -34,7 +34,8 @@ data class AudioTrackFormat(
     val sampleRate: Int = OpusConstants.SAMPLE_RATE,
     val channelCount: Int = OpusConstants.CHANNELS,
     val durationUs: Long = 0L,
-    val bitrate: Int = 0
+    val bitrate: Int = 0,
+    val codecConfigBuffers: Map<String, ByteArray> = emptyMap()
 )
 
 /**
@@ -123,12 +124,26 @@ class AndroidMediaExtractorFacade : MediaExtractorFacade {
             0
         }
 
+        val csdBuffers = mutableMapOf<String, ByteArray>()
+        for (csdKey in listOf("csd-0", "csd-1", "csd-2")) {
+            if (format.containsKey(csdKey)) {
+                val csd = format.getByteBuffer(csdKey)
+                if (csd != null && csd.remaining() > 0) {
+                    val duplicate = csd.duplicate()
+                    val bytes = ByteArray(duplicate.remaining())
+                    duplicate.get(bytes)
+                    csdBuffers[csdKey] = bytes
+                }
+            }
+        }
+
         return AudioTrackFormat(
             mimeType = mime,
             sampleRate = sampleRate,
             channelCount = channels,
             durationUs = durationUs,
-            bitrate = bitrate
+            bitrate = bitrate,
+            codecConfigBuffers = csdBuffers
         )
     }
 
@@ -187,10 +202,22 @@ class AndroidMediaCodecFacade : MediaCodecFacade {
         if (format.bitrate > 0) {
             mediaFormat.setInteger(MediaFormat.KEY_BIT_RATE, format.bitrate)
         }
+        format.codecConfigBuffers.forEach { (key, bytes) ->
+            if (bytes.isNotEmpty()) {
+                mediaFormat.setByteBuffer(key, ByteBuffer.wrap(bytes))
+            }
+        }
         val createdCodec = MediaCodec.createDecoderByType(format.mimeType)
-        createdCodec.configure(mediaFormat, null, null, 0)
-        codec = createdCodec
-        cachedOutputFormat = format
+        try {
+            createdCodec.configure(mediaFormat, null, null, 0)
+            codec = createdCodec
+            cachedOutputFormat = format
+        } catch (t: Throwable) {
+            try {
+                createdCodec.release()
+            } catch (_: Throwable) {}
+            throw t
+        }
     }
 
     override fun start() {
@@ -431,7 +458,9 @@ class LocalAudioDecoder(
                 _state.value = DecoderState.PLAYING
             }
             DecoderState.PREPARING -> {
-                startDecodeLoop()
+                if (extractor != null && codec != null && encoder != null) {
+                    startDecodeLoop()
+                }
             }
             DecoderState.PLAYING -> {
                 // Already playing
@@ -505,6 +534,8 @@ class LocalAudioDecoder(
         val opusBuffer = ByteArray(OpusConstants.MAX_PACKET_BYTES)
         var inputEos = false
         var outputEos = false
+        var pacingStartNs = System.nanoTime()
+        var pacedFramesSinceReset = 0L
 
         try {
             while (decodeScope?.isActive == true &&
@@ -527,12 +558,20 @@ class LocalAudioDecoder(
                     _positionUs.value = actualPos
                     currentPresentationTimeUs = actualPos
                     currentFrameSeq = actualPos / FRAME_DURATION_US
+                    pacingStartNs = System.nanoTime()
+                    pacedFramesSinceReset = 0L
                 }
 
                 // 2. Handle pause state
+                var wasPaused = false
                 while (_state.value == DecoderState.PAUSED && decodeScope?.isActive == true) {
+                    wasPaused = true
                     delay(20L)
                     if (pendingSeekUs != null) break
+                }
+                if (wasPaused) {
+                    pacingStartNs = System.nanoTime()
+                    pacedFramesSinceReset = 0L
                 }
 
                 if (_state.value != DecoderState.PLAYING) {
@@ -614,12 +653,24 @@ class LocalAudioDecoder(
                                         _frames.tryEmit(opusFrame)
                                         onFrameListener?.invoke(opusFrame)
                                         _positionUs.value = frameTime
+                                        if (paceToRealtime) {
+                                            pacedFramesSinceReset++
+                                        }
                                     }
                                 }
                             }
                         }
 
                         cod.releaseOutputBuffer(outIndex, false)
+
+                        if (paceToRealtime && pacedFramesSinceReset > 0L) {
+                            val targetElapsedNs = pacedFramesSinceReset * FRAME_DURATION_US * 1_000L
+                            val elapsedNs = System.nanoTime() - pacingStartNs
+                            val sleepMs = (targetElapsedNs - elapsedNs) / 1_000_000L
+                            if (sleepMs > 0L) {
+                                delay(sleepMs)
+                            }
+                        }
 
                         if (bufferInfo.isEndOfStream) {
                             outputEos = true
@@ -641,10 +692,6 @@ class LocalAudioDecoder(
                             _state.value = DecoderState.COMPLETED
                             onCompletionListener?.invoke()
                         }
-
-                        if (paceToRealtime) {
-                            delay(20L)
-                        }
                     }
                 }
             }
@@ -658,6 +705,10 @@ class LocalAudioDecoder(
     }
 
     override fun close() {
+        decodeJob?.cancel()
+        decodeJob = null
+        decodeScope = null
+
         try {
             codec?.close()
         } catch (_: Throwable) {}

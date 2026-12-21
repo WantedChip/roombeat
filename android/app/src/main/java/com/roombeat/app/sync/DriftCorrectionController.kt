@@ -47,7 +47,7 @@ data class PeerDriftTelemetry(
 )
 
 /**
- * High-precision host-side and peer-side clock drift controller (Sub-phase v0.8.0 / Roadmap §8, §10, §11).
+ * High-precision host-side and peer-side clock drift controller.
  *
  * Coordinates continuous clock drift micro-adjustments (+/-500 ppm = +/-0.05%, up to +/-1000 ppm = +/-0.1%)
  * to keep peer presentation timestamps phase-aligned within <1.0ms during multi-device playback.

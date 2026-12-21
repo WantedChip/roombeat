@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 /**
- * Real-time telemetry snapshot for a peer node participating in Spotify synchronized playback (Sub-phase v0.7.2).
+ * Real-time telemetry snapshot for a peer node participating in Spotify synchronized playback.
  */
 data class SpotifyPeerTelemetry(
     val deviceId: String,
@@ -57,7 +57,7 @@ data class SpotifyPeerTelemetry(
 }
 
 /**
- * Peer client position reporter (Sub-phase v0.7.2 / Roadmap §8, §10, §11).
+ * Peer client position reporter.
  *
  * Responsibilities:
  * 1. Subscribes to Spotify `PlayerState` events via [SpotifyPlayerApiFacade.subscribeToPlayerState].
@@ -83,7 +83,7 @@ class SpotifyPeerPositionReporter(
         private const val TAG = "SpotifyPeerReporter"
 
         /**
-         * Standard 1.5-second reporting cadence per sub-phase v0.7.2 specification.
+         * Standard 1.5-second periodic reporting cadence.
          */
         const val DEFAULT_REPORT_INTERVAL_MS = 1500L
 
@@ -240,7 +240,7 @@ class SpotifyPeerPositionReporter(
 }
 
 /**
- * Host-side telemetry aggregator for multi-device Spotify synchronization (Sub-phase v0.7.2).
+ * Host-side telemetry aggregator for multi-device Spotify synchronization.
  *
  * Maintains a real-time reactive state map of all connected peer devices, their computed drifts,
  * and room-wide synchronization metrics.

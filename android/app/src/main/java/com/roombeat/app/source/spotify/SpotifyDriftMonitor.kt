@@ -38,7 +38,7 @@ data class DriftEvaluationResult(
 )
 
 /**
- * Spotify playback position state subscriber and drift monitor loop (Sub-phase v0.7.2 / Roadmap §8, §10, §11).
+ * Spotify playback position state subscriber and drift monitor loop.
  *
  * Core Responsibilities:
  * 1. Maintains the authoritative master presentation timeline for Spotify playback ($T_{\text{target}}$, $P_0$, speed).
@@ -46,7 +46,7 @@ data class DriftEvaluationResult(
  *    $T_{\text{sample, host}} = T_{\text{sample, peer}} - \theta$, $\text{projectedPos} = P_{\text{reported}} + \Delta T_{\text{elapsed}}$.
  * 3. Computes drift: $\Delta = \text{projectedPeerPosition} - \text{expectedMasterPosition}$.
  * 4. If $|\Delta| > 50\text{ms}$ (50ms drift threshold), issues micro-seek correction via [SpotifyCommandDispatcher]
- *    or targeted `SPOTIFY_CMD` with updated seek position and scheduled presentation timestamp ($T_{\text{target}}$)
+ *    or targeted [RoomBeatPacket.SpotifyCmd] with updated seek position and scheduled presentation timestamp ($T_{\text{target}}$)
  *    to smoothly realign the node without interrupting music flow.
  * 5. Applies per-peer correction debounce / cooldown to eliminate micro-seek oscillations.
  * 6. Handles track finish detection and seamless synchronous multi-device playlist progression transitions.
@@ -75,7 +75,7 @@ class SpotifyDriftMonitor(
         private const val TAG = "SpotifyDriftMonitor"
 
         /**
-         * 50ms drift threshold per sub-phase v0.7.2 specification.
+         * 50ms drift threshold before issuing a micro-seek correction.
          */
         const val DEFAULT_DRIFT_THRESHOLD_MS = 50L
 
@@ -308,10 +308,10 @@ class SpotifyDriftMonitor(
             onDriftDetected?.invoke(deviceId, driftMs)
 
             // Check cooldown to avoid correction storms
-            val lastCorrection = lastCorrectionIssuedUs[deviceId] ?: 0L
-            val elapsedSinceCorrection = nowMicros - lastCorrection
+            val lastCorrection = lastCorrectionIssuedUs[deviceId]
+            val elapsedSinceCorrection = if (lastCorrection != null) nowMicros - lastCorrection else Long.MAX_VALUE
 
-            if (elapsedSinceCorrection >= correctionCooldownUs) {
+            if (lastCorrection == null || elapsedSinceCorrection >= correctionCooldownUs) {
                 // Calculate target presentation timestamp and target seek position at T_target
                 val tTargetUs = nowMicros + correctionLeadTimeUs
                 val targetSeekMs = calculateExpectedMasterPosition(tTargetUs)
@@ -491,8 +491,7 @@ class SpotifyDriftMonitor(
      * Registers an incoming [RoomBeatPacket.SpotifyStateReport] handler on [PacketDispatcher].
      */
     fun registerPacketHandler(dispatcher: PacketDispatcher): HandlerRegistration {
-        return dispatcher.registerHandler<RoomBeatPacket.SpotifyStateReport> { packet, context ->
-            val senderId = context.senderId ?: packet.deviceId
+        return dispatcher.registerHandler<RoomBeatPacket.SpotifyStateReport> { packet, _ ->
             handlePeerStateReport(packet)
         }
     }

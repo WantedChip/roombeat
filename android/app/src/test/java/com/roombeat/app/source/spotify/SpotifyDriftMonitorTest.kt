@@ -603,4 +603,39 @@ class SpotifyDriftMonitorTest {
         cmdDispatcher.close()
         monitor.close()
     }
+
+    @Test
+    fun testFirstDriftCorrectionNotSuppressedNearZeroMonotonicClock() {
+        val nearZeroClock = FakeMonotonicClock(initialNanos = 100_000_000L) // 100ms monotonic
+        val monitor = SpotifyDriftMonitor(
+            isHost = true,
+            clock = nearZeroClock,
+            driftThresholdMs = 50L,
+            correctionCooldownUs = 2_000_000L,
+            targetedSender = { deviceId, packet -> targetedPackets.add(deviceId to packet) },
+            coroutineDispatcher = testDispatcher
+        )
+
+        monitor.setMasterTimeline(
+            trackUri = "spotify:track:earlyClock",
+            durationMs = 180_000L,
+            targetPresentationTimeUs = 0L,
+            startPositionMs = 0L,
+            isPlaying = true
+        )
+
+        // Expected master pos = 100ms, peer reports 400ms (+300ms drift > 50ms threshold)
+        val result = monitor.evaluateDrift(
+            deviceId = "peer_early",
+            reportedPositionMs = 400L,
+            sampledAtUs = 100_000L,
+            peerOffsetMicros = 0L,
+            nowMicros = 100_000L
+        )
+
+        assertTrue(result.exceedsThreshold)
+        assertTrue("First correction must fire even when nowMicros < cooldown", result.correctionIssued)
+        assertEquals(1, targetedPackets.size)
+        monitor.close()
+    }
 }

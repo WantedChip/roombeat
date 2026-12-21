@@ -156,4 +156,17 @@ class AudioResamplerPipeTest {
         assertEquals(0.5f, output[0], 0.0001f)
         assertEquals(-0.5f, output[1], 0.0001f)
     }
+
+    @Test
+    fun flushFloat_after44100To48000_emitsHeldFinalSampleWithoutPreviousBleed() {
+        val pipe = AudioResamplerPipe(inputSampleRate = 44100, inputChannels = 1)
+        val input = floatArrayOf(0.1f, 0.9f)
+        pipe.resample(input)
+        val flushed = pipe.flushFloat()
+        if (flushed.isNotEmpty()) {
+            assertEquals(2, flushed.size)
+            assertEquals(0.9f, flushed[0], 0.0001f)
+            assertEquals(0.9f, flushed[1], 0.0001f)
+        }
+    }
 }

@@ -26,17 +26,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Spotify App Remote connection and lifecycle manager (Sub-phase v0.7.0 / Roadmap §8, §10, §11).
+ * Spotify App Remote connection and lifecycle manager.
  *
  * Responsibilities:
  * - Wraps `SpotifyAppRemote.connect(context, connectionParams, connectionListener)` through [SpotifyConnector].
  * - Decouples tests from physical Spotify IPC via [SpotifyAppRemoteFacade].
  * - Tracks reactive connection and authorization states via [SpotifyAuthState].
- * - Pre-warms the App Remote IPC connection during the calibration phase (`SPOTIFY_WARM`),
+ * - Pre-warms the App Remote IPC connection during the calibration stage,
  *   absorbing cold-start overhead before track selection.
- * - Handles incoming and outgoing `SPOTIFY_WARM` protocol packets across the RoomBeat mesh.
+ * - Handles incoming and outgoing Spotify warm-up protocol packets across the RoomBeat mesh.
  * - Manages custom redirect URI callbacks (`roombeat://spotify-callback`).
  */
 class SpotifyRemoteManager(
@@ -72,6 +73,8 @@ class SpotifyRemoteManager(
     var lastConnectedAtMs: Long = 0L
         private set
 
+    private val connectionAttemptId = AtomicLong(0L)
+
     init {
         registerInstance(this)
     }
@@ -89,6 +92,7 @@ class SpotifyRemoteManager(
         if (isConnected) return
         if (_authState.value is SpotifyAuthState.Connecting) return
 
+        val attemptId = connectionAttemptId.incrementAndGet()
         _authState.value = SpotifyAuthState.Connecting(System.currentTimeMillis())
 
         connector.connect(
@@ -98,12 +102,20 @@ class SpotifyRemoteManager(
             showAuthView = showAuthView,
             listener = object : SpotifyConnectionListener {
                 override fun onConnected(appRemote: SpotifyAppRemoteFacade) {
+                    if (attemptId != connectionAttemptId.get()) {
+                        // Stale callback after timeout or disconnect — release IPC binding immediately
+                        connector.disconnect(appRemote)
+                        return
+                    }
                     currentRemote = appRemote
                     lastConnectedAtMs = System.currentTimeMillis()
                     _authState.value = SpotifyAuthState.Connected(lastConnectedAtMs)
                 }
 
                 override fun onFailure(throwable: Throwable) {
+                    if (attemptId != connectionAttemptId.get()) {
+                        return
+                    }
                     currentRemote = null
                     val errorType = mapThrowableToErrorType(throwable)
                     val message = throwable.message ?: "Spotify App Remote connection failed"
@@ -145,6 +157,8 @@ class SpotifyRemoteManager(
         return if (result != null) {
             result
         } else {
+            // Invalidate in-flight attempt so a late callback cannot leak or flip state
+            connectionAttemptId.incrementAndGet()
             val timeoutError = SpotifyAuthState.Error(
                 errorType = SpotifyAuthErrorType.TIMEOUT,
                 message = "Spotify App Remote IPC connection timed out after ${timeoutMs}ms",
@@ -159,6 +173,7 @@ class SpotifyRemoteManager(
      * Disconnects the active Spotify App Remote session and releases IPC resources.
      */
     fun disconnect() {
+        connectionAttemptId.incrementAndGet()
         val remote = currentRemote
         if (remote != null) {
             connector.disconnect(remote)
@@ -175,7 +190,7 @@ class SpotifyRemoteManager(
     }
 
     // ==========================================
-    // SPOTIFY_WARM Protocol Handshake Handling
+    // Spotify Warm-Up Protocol Handshake Handling
     // ==========================================
 
     /**

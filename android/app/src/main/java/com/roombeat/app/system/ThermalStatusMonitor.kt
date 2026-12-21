@@ -53,13 +53,14 @@ class AndroidThermalStatusProvider(private val powerManager: PowerManager) : The
             PowerManager.THERMAL_STATUS_NONE
         }
 
+    @Synchronized
     override fun registerThermalListener(executor: Executor, listener: (Int) -> Unit): Boolean {
+        val osListener = PowerManager.OnThermalStatusChangedListener { status ->
+            listener(status)
+        }
         return try {
-            val osListener = PowerManager.OnThermalStatusChangedListener { status ->
-                listener(status)
-            }
-            listenerMap[listener] = osListener
             powerManager.addThermalStatusListener(executor, osListener)
+            listenerMap[listener] = osListener
             true
         } catch (e: Exception) {
             Log.e("ThermalStatusMonitor", "Failed to register thermal listener: ${e.message}", e)
@@ -67,6 +68,7 @@ class AndroidThermalStatusProvider(private val powerManager: PowerManager) : The
         }
     }
 
+    @Synchronized
     override fun unregisterThermalListener(listener: (Int) -> Unit): Boolean {
         val osListener = listenerMap.remove(listener) ?: return false
         return try {

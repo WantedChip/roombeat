@@ -83,6 +83,7 @@ class VolumeCoordinator(
     val soloedDevices: StateFlow<Set<String>> = _soloedDevices.asStateFlow()
 
     private val preSoloMuteStates = mutableMapOf<String, Boolean>()
+    private var attachedManager: PeerSessionManager? = null
 
     init {
         sessionManager?.let { attachSessionManager(it) }
@@ -92,7 +93,12 @@ class VolumeCoordinator(
      * Attaches a [PeerSessionManager] to receive lifecycle and volume callbacks.
      */
     fun attachSessionManager(manager: PeerSessionManager) {
+        if (attachedManager === manager && manager.listener != null) {
+            this.sessionManager = manager
+            return
+        }
         this.sessionManager = manager
+        attachedManager = manager
         val existingListener = manager.listener
         if (existingListener != null && existingListener !== this) {
             // Chain existing listener so neither is lost

@@ -67,7 +67,7 @@ sealed interface SpotifyPlaybackState {
 }
 
 /**
- * High-precision Spotify command-sync protocol dispatcher (Sub-phase v0.7.1 / Roadmap §8, §10, §11).
+ * High-precision Spotify command-sync protocol dispatcher.
  *
  * Responsibilities:
  * 1. Schedules and executes synchronized play, pause, seek, and next transport commands against
@@ -78,7 +78,7 @@ sealed interface SpotifyPlaybackState {
  *    Spotify's internal audio pipeline, then triggers `resume()` or `seekTo()` precisely at $T_{\text{target}}$.
  * 4. Detects non-Premium Spotify limitations (e.g. [SpotifyPremiumRequiredException]) and surfaces
  *    structured errors and callbacks for tactile UI handling.
- * 5. Integrates with [PacketDispatcher] to automatically intercept and process incoming `SPOTIFY_CMD` packets.
+ * 5. Integrates with [PacketDispatcher] to automatically intercept and process incoming [RoomBeatPacket.SpotifyCmd] packets.
  */
 class SpotifyCommandDispatcher(
     val isHost: Boolean,
@@ -319,7 +319,7 @@ class SpotifyCommandDispatcher(
         activeJob = scope.launch {
             val player = activePlayerApi
             if (player == null) {
-                val errorMsg = "Spotify PlayerApi is not connected. Pre-warm handshake (SPOTIFY_WARM) may be required."
+                val errorMsg = "Spotify PlayerApi is not connected. Please connect to Spotify before starting playback."
                 Log.e(TAG, errorMsg)
                 _playbackState.value = SpotifyPlaybackState.Error(message = errorMsg)
                 onPlaybackError?.invoke(IllegalStateException(errorMsg))

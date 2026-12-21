@@ -506,5 +506,17 @@ class ClockSyncCalculatorTest {
         assertNotNull(metrics.formattedCompact)
         assertTrue(metrics.formattedCompact.contains("±0.15ms jitter"))
         assertTrue(metrics.formattedCompact.contains("3.1ms RTT"))
+        assertTrue(metrics.hasMeasurements)
+    }
+
+    @Test
+    fun testEmptyMetricsReportNoMeasurementsAndNotSynchronized() {
+        val empty = ClockSyncCalculator.calculateSyncMetrics(emptyList(), peerId = "solo-host")
+        assertFalse(empty.hasMeasurements)
+        assertFalse(empty.isSynchronized)
+        assertEquals(0, empty.totalSamples)
+        assertEquals(0, empty.acceptedSamples)
+        assertFalse(SyncMetrics.EMPTY.hasMeasurements)
+        assertFalse(SyncMetrics.EMPTY.isSynchronized)
     }
 }

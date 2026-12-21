@@ -37,6 +37,9 @@ Java_com_roombeat_app_audio_buffer_AudioJitterBuffer_nativeCreate(
     } catch (const std::exception& e) {
         LOGE("Failed to create AudioJitterBuffer: %s", e.what());
         return 0;
+    } catch (...) {
+        LOGE("Failed to create AudioJitterBuffer: unknown exception");
+        return 0;
     }
 }
 
@@ -48,6 +51,10 @@ Java_com_roombeat_app_audio_buffer_AudioJitterBuffer_nativeDestroy(
 ) {
     auto* buffer = getJitterBuffer(handle);
     if (buffer) {
+        if (roombeat::getAttachedJitterBuffer() == buffer) {
+            roombeat::setAttachedJitterBuffer(nullptr);
+            roombeat::setEngineAudioSource(nullptr);
+        }
         delete buffer;
     }
 }
@@ -69,6 +76,10 @@ Java_com_roombeat_app_audio_buffer_AudioJitterBuffer_nativePushPacket(
     }
 
     if (static_cast<size_t>(length) > roombeat::buffer::kMaxOpusPayloadBytes) {
+        return JNI_FALSE;
+    }
+    const jsize arrayLen = env->GetArrayLength(payload);
+    if (static_cast<jlong>(offset) + static_cast<jlong>(length) > static_cast<jlong>(arrayLen)) {
         return JNI_FALSE;
     }
 
@@ -102,6 +113,10 @@ Java_com_roombeat_app_audio_buffer_AudioJitterBuffer_nativePushDecodedFrame(
     if (!buffer || !pcmData || numFrames <= 0) {
         return JNI_FALSE;
     }
+    const jsize pcmLen = env->GetArrayLength(pcmData);
+    if (numFrames > (pcmLen / roombeat::buffer::kJitterChannelCount)) {
+        return JNI_FALSE;
+    }
 
     jfloat* pcmPtr = env->GetFloatArrayElements(pcmData, nullptr);
     if (!pcmPtr) {
@@ -131,6 +146,10 @@ Java_com_roombeat_app_audio_buffer_AudioJitterBuffer_nativePullFrames(
     if (!buffer || !outputBuffer || numFrames <= 0) {
         return 0;
     }
+    const jsize outLen = env->GetArrayLength(outputBuffer);
+    if (numFrames > (outLen / roombeat::buffer::kJitterChannelCount)) {
+        return 0;
+    }
 
     jfloat* outPtr = env->GetFloatArrayElements(outputBuffer, nullptr);
     if (!outPtr) {
@@ -138,7 +157,7 @@ Java_com_roombeat_app_audio_buffer_AudioJitterBuffer_nativePullFrames(
     }
 
     const int32_t rendered = buffer->pullFrames(outPtr, numFrames);
-    env->ReleaseFloatArrayElements(outputBuffer, outPtr, 0); // Commit changes back to JVM
+    env->ReleaseFloatArrayElements(outputBuffer, outPtr, (rendered > 0) ? 0 : JNI_ABORT);
     return rendered;
 }
 
@@ -225,6 +244,7 @@ Java_com_roombeat_app_audio_buffer_AudioJitterBuffer_nativeAttachToEngine(
     auto* buffer = getJitterBuffer(handle);
     if (!buffer) return JNI_FALSE;
 
+    roombeat::setAttachedJitterBuffer(buffer);
     std::shared_ptr<roombeat::AudioSource> source(buffer, [](roombeat::AudioSource*){});
     roombeat::setEngineAudioSource(source);
     return JNI_TRUE;

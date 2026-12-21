@@ -133,10 +133,10 @@ sealed interface FallbackEvent {
  * Alternative fallback sources recommended when an app blocks system capture.
  */
 enum class FallbackDestination {
-    /** Switch to local device storage audio playback (Module 01 - SAF Lossless). */
+    /** Switch to local device storage audio playback (SAF). */
     LOCAL_STORAGE,
 
-    /** Switch to Spotify App Remote SDK playback (Module 03 - SDK Sync). */
+    /** Switch to Spotify App Remote SDK playback. */
     SPOTIFY_REMOTE
 }
 
@@ -153,7 +153,7 @@ enum class FallbackDestination {
  * 2. When a media app is launched via [onAppLaunched], begins monitoring timer.
  * 3. If prolonged zero audio persists beyond [silenceTimeoutMs] (default 6,000ms / 6s), triggers [FallbackState.OptOutDetected].
  * 4. Self-healing: as soon as real audio frames arrive, automatically recovers to [FallbackState.ActiveAudio].
- * 5. Provides guidance for switching to uncompressed Local Storage (Module 01) or Spotify Remote (Module 03).
+ * 5. Provides guidance for switching to uncompressed Local Storage or Spotify Remote.
  */
 class CaptureFallbackHandler(
     val silenceTimeoutMs: Long = DEFAULT_SILENCE_TIMEOUT_MS,
@@ -330,11 +330,20 @@ class CaptureFallbackHandler(
      * Attaches this handler to a [CaptureStreamingBridge] instance, observing frames on [scope].
      */
     fun attachStreamingBridge(bridge: CaptureStreamingBridge, scope: CoroutineScope): Job {
+        var lastActiveFrames = 0L
+        var lastSilentFrames = 0L
         return scope.launch {
-            // Bridge tracks silence metrics internally; observe telemetry or direct frames
             bridge.statsFlow.collect { stats ->
-                if (stats.packetsSent > 0 && stats.activeFramesSent > 0) {
-                    onFrameProcessed(isSilent = false, rmsDbfs = -20.0)
+                when {
+                    stats.activeFramesSent > lastActiveFrames -> {
+                        lastActiveFrames = stats.activeFramesSent
+                        lastSilentFrames = stats.silenceFramesSuppressed
+                        onFrameProcessed(isSilent = false, rmsDbfs = -20.0)
+                    }
+                    stats.silenceFramesSuppressed > lastSilentFrames -> {
+                        lastSilentFrames = stats.silenceFramesSuppressed
+                        onFrameProcessed(isSilent = true, rmsDbfs = AudioSilenceDetector.SILENCE_DBFS_FLOOR)
+                    }
                 }
             }
         }
@@ -415,7 +424,7 @@ fun CaptureFallbackBanner(
                         .fillMaxWidth()
                         .testTag("btn_fallback_local")
                 ) {
-                    Text(text = "SWITCH TO LOCAL STORAGE (MODULE 01)")
+                    Text(text = "SWITCH TO LOCAL STORAGE")
                 }
 
                 TactileKeycapButton(
@@ -425,7 +434,7 @@ fun CaptureFallbackBanner(
                         .fillMaxWidth()
                         .testTag("btn_fallback_spotify")
                 ) {
-                    Text(text = "USE SPOTIFY REMOTE (MODULE 03)")
+                    Text(text = "USE SPOTIFY REMOTE")
                 }
             }
 

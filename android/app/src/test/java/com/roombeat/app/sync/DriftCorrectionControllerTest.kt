@@ -18,7 +18,7 @@ import org.junit.Test
 import kotlin.math.abs
 
 /**
- * Comprehensive test suite for [DriftCorrectionController] (Sub-phase v0.8.0).
+ * Comprehensive test suite for [DriftCorrectionController].
  *
  * Validates:
  * 1. Host-side PI closed-loop drift evaluation (deadband, P-term, I-term, clamping, rate limiting).

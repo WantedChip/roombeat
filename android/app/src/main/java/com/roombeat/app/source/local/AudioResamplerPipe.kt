@@ -269,11 +269,10 @@ class AudioResamplerPipe(
      */
     fun flushFloat(): FloatArray {
         if (!hasLastInput) return FloatArray(0)
-        // If currentT is before 0, emit the boundary sample
+        // If currentT is before 0, emit the held final boundary frame cleanly
         if (currentT < 0.0) {
-            val alpha = (currentT + 1.0).toFloat().coerceIn(0.0f, 1.0f)
-            val l = (1f - alpha) * prevInputL + alpha * lastInputL
-            val r = (1f - alpha) * prevInputR + alpha * lastInputR
+            val l = lastInputL
+            val r = lastInputR
             reset()
             return floatArrayOf(l, r)
         }

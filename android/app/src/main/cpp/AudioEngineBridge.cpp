@@ -269,6 +269,12 @@ Java_com_roombeat_app_audio_NativeAudioEngine_nativeWriteAudioFrames(
 ) {
     if (!audioData || numFrames <= 0) return 0;
     try {
+        const jsize arrayLen = env->GetArrayLength(audioData);
+        if (numFrames > (arrayLen / roombeat::kDefaultChannelCount)) {
+            LOGW("nativeWriteAudioFrames: numFrames (%d) exceeds array capacity (%d)", numFrames, arrayLen / roombeat::kDefaultChannelCount);
+            return 0;
+        }
+
         auto* engine = roombeat::getOrCreateEngine();
         if (!engine) return 0;
 
@@ -296,6 +302,12 @@ Java_com_roombeat_app_audio_NativeAudioEngine_nativeWritePcm16Frames(
 ) {
     if (!audioData || numFrames <= 0) return 0;
     try {
+        const jsize arrayLen = env->GetArrayLength(audioData);
+        if (numFrames > (arrayLen / roombeat::kDefaultChannelCount)) {
+            LOGW("nativeWritePcm16Frames: numFrames (%d) exceeds array capacity (%d)", numFrames, arrayLen / roombeat::kDefaultChannelCount);
+            return 0;
+        }
+
         auto* engine = roombeat::getOrCreateEngine();
         if (!engine) return 0;
 
@@ -581,6 +593,10 @@ Java_com_roombeat_app_audio_NativeAudioEngine_nativePushAudioChunk(
     if (static_cast<size_t>(length) > roombeat::buffer::kMaxOpusPayloadBytes) {
         return JNI_FALSE;
     }
+    const jsize arrayLen = env->GetArrayLength(opusData);
+    if (static_cast<jlong>(offset) + static_cast<jlong>(length) > static_cast<jlong>(arrayLen)) {
+        return JNI_FALSE;
+    }
 
     uint8_t tempPayload[roombeat::buffer::kMaxOpusPayloadBytes];
     env->GetByteArrayRegion(opusData, offset, length, reinterpret_cast<jbyte*>(tempPayload));
@@ -830,15 +846,19 @@ Java_com_roombeat_app_audio_NativeAudioEngine_nativeEncodeFrame(
             return -1;
         }
 
-        const int encodedBytes = encoder->encode(
-            reinterpret_cast<const int16_t*>(pcmData),
-            roombeat::audio::OpusEncoderWrapper::DEFAULT_FRAME_SIZE,
-            reinterpret_cast<uint8_t*>(outData),
-            outCap
-        );
+        int encodedBytes;
+        {
+            std::lock_guard<std::mutex> lockEnc(roombeat::gCaptureEncoderMutex);
+            encodedBytes = encoder->encode(
+                reinterpret_cast<const int16_t*>(pcmData),
+                roombeat::audio::OpusEncoderWrapper::DEFAULT_FRAME_SIZE,
+                reinterpret_cast<uint8_t*>(outData),
+                outCap
+            );
+        }
 
         env->ReleaseShortArrayElements(pcmBuffer, pcmData, JNI_ABORT);
-        env->ReleaseByteArrayElements(outputBuffer, outData, 0);
+        env->ReleaseByteArrayElements(outputBuffer, outData, (encodedBytes > 0) ? 0 : JNI_ABORT);
 
         return encodedBytes;
     } catch (const std::exception& ex) {

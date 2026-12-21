@@ -496,6 +496,17 @@ class SystemAudioCaptureEngine(
             Log.i(TAG, "Stopping system audio capture")
             isCapturing = false
 
+            // Stop AudioRecord first so any blocking read() wakes immediately
+            val recordToRelease = activeRecord
+            activeRecord = null
+            recordToRelease?.let { record ->
+                try {
+                    record.stop()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error stopping AudioRecord: ${e.message}")
+                }
+            }
+
             // Interrupt and join capture thread
             captureThread?.let { thread ->
                 try {
@@ -507,20 +518,14 @@ class SystemAudioCaptureEngine(
             }
             captureThread = null
 
-            // Stop and release AudioRecord
-            activeRecord?.let { record ->
-                try {
-                    record.stop()
-                } catch (e: Exception) {
-                    Log.w(TAG, "Error stopping AudioRecord: ${e.message}")
-                }
+            // Release AudioRecord after capture thread has exited
+            recordToRelease?.let { record ->
                 try {
                     record.release()
                 } catch (e: Exception) {
                     Log.w(TAG, "Error releasing AudioRecord: ${e.message}")
                 }
             }
-            activeRecord = null
 
             if (_captureState.value !is CaptureEngineState.Error) {
                 _captureState.value = CaptureEngineState.Stopped

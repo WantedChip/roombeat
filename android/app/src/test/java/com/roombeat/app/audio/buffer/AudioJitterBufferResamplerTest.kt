@@ -10,7 +10,7 @@ import kotlin.math.abs
 
 /**
  * Unit tests verifying fractional resampler integration and micro-speed modulation (speedPpm)
- * within AudioJitterBuffer (Sub-phase v0.8.0).
+ * within AudioJitterBuffer.
  */
 class AudioJitterBufferResamplerTest {
 

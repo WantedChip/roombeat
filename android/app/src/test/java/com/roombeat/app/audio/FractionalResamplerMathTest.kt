@@ -10,7 +10,7 @@ import kotlin.math.sin
 
 /**
  * Unit tests verifying fractional resampler mathematics, Catmull-Rom cubic spline interpolation,
- * PPM speed conversion, parameter ramping, and multi-sample-rate accuracy (Sub-phase v0.8.0).
+ * PPM speed conversion, parameter ramping, and multi-sample-rate accuracy.
  */
 class FractionalResamplerMathTest {
 

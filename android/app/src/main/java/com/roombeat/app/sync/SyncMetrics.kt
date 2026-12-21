@@ -75,11 +75,18 @@ data class SyncMetrics(
         kotlin.math.abs(offsetMs) < maxOffsetMs
 
     /**
+     * True if at least one valid NTP probe sample has been measured and accepted.
+     * False in solo-host mode (0 peers) or before calibration completes.
+     */
+    val hasMeasurements: Boolean
+        get() = acceptedSamples > 0
+
+    /**
      * True if the peer clock is synchronized with sub-millisecond precision (< 1.0ms)
      * and at least one sample was successfully accepted.
      */
     val isSynchronized: Boolean
-        get() = acceptedSamples > 0 && isWithinTolerance(DEFAULT_MAX_OFFSET_MS)
+        get() = hasMeasurements && isWithinTolerance(DEFAULT_MAX_OFFSET_MS)
 
     /**
      * True if network jitter is within acceptable limits (<= 5.0ms) for stable audio playback.
@@ -126,7 +133,7 @@ data class SyncMetrics(
 
     companion object {
         /**
-         * Standard sub-millisecond synchronization threshold (1.0ms per Roadmap §11).
+         * Standard sub-millisecond synchronization threshold (1.0ms).
          */
         const val DEFAULT_MAX_OFFSET_MS = 1.0
 

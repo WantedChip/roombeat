@@ -107,7 +107,7 @@ data class LockStatusReport(
  * 3. [PowerManager.WakeLock]: Set to [PowerManager.PARTIAL_WAKE_LOCK] to prevent CPU throttling
  *    or deep sleep while audio streaming is active.
  *
- * Hardened Features for v1.0.1:
+ * Hardened Features:
  * - Precise acquisition timestamps and cumulative hold duration tracking.
  * - [assertAllLocksHeld] and [assertNoLocksHeld] verification assertions.
  * - Leak detection and automatic release on [close].

@@ -228,8 +228,8 @@ class TransportController(
         decoder?.pause()
         decoder?.seekTo(positionUs)
 
-        // 2. Flush host jitter buffer
-        val newSeq = 0L
+        // 2. Flush host jitter buffer aligned with decoder frame sequence
+        val newSeq = positionUs / PlaybackCoordinator.FRAME_DURATION_MICROS
         jitterBuffer.flushAndSeek(newSeq, tTarget)
 
         // 3. Broadcast SESSION_SEEK packet
@@ -298,11 +298,11 @@ class TransportController(
         val theta = currentClockOffsetMicros
         val tTargetLocal = if (isHost) packet.targetPresentationTime else packet.targetPresentationTime + theta
 
+        coordinator.handleSessionStart(packet)
         jitterBuffer.targetStartTimeUs = tTargetLocal
         _state.update { it.copy(status = TransportStatus.BUFFERING) }
 
         scheduledJob = scheduler.scheduleTrigger(tTargetLocal, scope) {
-            coordinator.handleSessionStart(packet)
             _state.update {
                 it.copy(status = if (isHost) TransportStatus.PLAYING else TransportStatus.SYNCED_TO_HOST)
             }
@@ -341,8 +341,10 @@ class TransportController(
         val theta = currentClockOffsetMicros
         val tTargetLocal = if (isHost) packet.targetPresentationTime else packet.targetPresentationTime + theta
 
-        // Flush local jitter buffer and arm with local target start timestamp
-        jitterBuffer.flushAndSeek(0L, tTargetLocal)
+        // Flush local jitter buffer aligned with target seek frame sequence
+        val targetPositionUs = packet.positionMs.coerceAtLeast(0L) * 1_000L
+        val newSeq = targetPositionUs / PlaybackCoordinator.FRAME_DURATION_MICROS
+        jitterBuffer.flushAndSeek(newSeq, tTargetLocal)
 
         _state.update {
             it.copy(

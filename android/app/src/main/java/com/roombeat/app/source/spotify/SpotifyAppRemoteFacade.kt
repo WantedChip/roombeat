@@ -268,7 +268,8 @@ class DefaultSpotifyPlayerApi(
                 trySend(snapshot)
             }
             subscription.setErrorCallback { error ->
-                // Error containment in event stream
+                android.util.Log.w("SpotifyPlayerApi", "PlayerState subscription error: ${error.message}", error)
+                close(error)
             }
             awaitClose {
                 try {

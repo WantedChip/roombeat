@@ -244,7 +244,11 @@ bool AudioJitterBuffer::pushDecodedFrame(
         return false;
     }
 
-    std::memcpy(slot.decodedPcm, pcmData, numFrames * kJitterChannelCount * sizeof(float));
+    const size_t copySamples = static_cast<size_t>(numFrames) * kJitterChannelCount;
+    std::memcpy(slot.decodedPcm, pcmData, copySamples * sizeof(float));
+    if (numFrames < kSamplesPerChannel) {
+        std::memset(slot.decodedPcm + copySamples, 0, (kInterleavedSamples - copySamples) * sizeof(float));
+    }
     slot.opusDataSize = 0;
     slot.sequenceNumber = sequenceNumber;
     slot.presentationTimeUs = presentationTimeUs;

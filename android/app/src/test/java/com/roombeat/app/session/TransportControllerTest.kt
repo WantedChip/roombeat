@@ -495,4 +495,51 @@ class TransportControllerTest {
         coordinator.close()
         jitterBuffer.close()
     }
+
+    @Test
+    fun testHandleSessionStartImmediatelyArmsCoordinator() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        val testScope = TestScope(testDispatcher)
+
+        val fakeClock = FakeMonotonicClock(initialNanos = 1_000_000_000L)
+        val jitterBuffer = AudioJitterBuffer()
+        jitterBuffer.setClockFunction { fakeClock.nowMicros() }
+        val scheduler = PlaybackClockScheduler(fakeClock)
+        val coordinator = PlaybackCoordinator(
+            isHost = false,
+            clock = fakeClock,
+            jitterBuffer = jitterBuffer,
+            scheduler = scheduler,
+            clockOffsetMicros = 10_000L,
+            scope = testScope
+        )
+        val controller = TransportController(
+            isHost = false,
+            coordinator = coordinator,
+            scheduler = scheduler,
+            clock = fakeClock,
+            jitterBuffer = jitterBuffer,
+            clockOffsetMicros = 10_000L,
+            scope = testScope
+        )
+
+        val hostTarget = 1_350_000L
+        controller.handleSessionStart(RoomBeatPacket.SessionStart("song-1", hostTarget, "LOCAL_FILE"))
+
+        // Coordinator must be armed immediately (not deferred until after target time elapses)
+        assertEquals(PlaybackState.BUFFERING, coordinator.state.value)
+        assertEquals(hostTarget + 10_000L, coordinator.targetPresentationTimeUs.value)
+        assertEquals(hostTarget + 10_000L, jitterBuffer.targetStartTimeUs)
+
+        // When target time arrives, both coordinator and controller are playing/synced
+        fakeClock.advanceMicros(360_000L)
+        testScope.advanceTimeBy(360L)
+        testScope.runCurrent()
+        assertEquals(PlaybackState.PLAYING, coordinator.state.value)
+        assertEquals(TransportStatus.SYNCED_TO_HOST, controller.state.value.status)
+
+        controller.close()
+        coordinator.close()
+        jitterBuffer.close()
+    }
 }

@@ -382,4 +382,33 @@ class SpotifyRemoteManagerTest {
         fakeConnector.isInstalled = false
         assertFalse(manager.connector.isSpotifyInstalled(null))
     }
+
+    @Test
+    fun testStaleCallbackAfterDisconnectIsIgnoredAndReleased() {
+        fakeConnector.autoRespondConnected = false
+        manager.initiateWarmUp(null)
+        assertTrue(manager.authState.value is SpotifyAuthState.Connecting)
+
+        // Disconnect while connection attempt is still in flight
+        manager.disconnect()
+        assertEquals(SpotifyAuthState.Disconnected, manager.authState.value)
+
+        // Late onConnected arrives for the cancelled attempt
+        val staleRemote = FakeSpotifyAppRemoteFacade()
+        fakeConnector.triggerConnected(staleRemote)
+
+        // State must remain Disconnected and the stale IPC handle must be disconnected
+        assertEquals(SpotifyAuthState.Disconnected, manager.authState.value)
+        assertNull(manager.currentRemote)
+        assertFalse(staleRemote.isConnected)
+        assertEquals(1, staleRemote.disconnectCallCount)
+    }
+
+    @Test
+    fun testClientIdConfiguredValidation() {
+        assertFalse(SpotifyConstants.isConfiguredClientId("roombeat-android-client"))
+        assertFalse(SpotifyConstants.isConfiguredClientId(""))
+        assertFalse(SpotifyConstants.isConfiguredClientId("not-hex-123"))
+        assertTrue(SpotifyConstants.isConfiguredClientId("0123456789abcdef0123456789ABCDEF"))
+    }
 }

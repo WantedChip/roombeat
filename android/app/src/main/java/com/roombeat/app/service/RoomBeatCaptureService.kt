@@ -115,7 +115,11 @@ class RoomBeatCaptureService : Service() {
             val intent = Intent(context, RoomBeatCaptureService::class.java).apply {
                 action = ACTION_STOP_CAPTURE
             }
-            context.startService(intent)
+            try {
+                context.startService(intent)
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Failed to send stop intent to capture service: ${e.message}")
+            }
         }
     }
 
@@ -246,13 +250,21 @@ class RoomBeatCaptureService : Service() {
         val foregroundServiceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
 
         // STEP 1: MUST start foreground BEFORE calling getMediaProjection on API 34+
-        foregroundDelegate.startForeground(
-            this,
-            NOTIFICATION_ID,
-            notification,
-            foregroundServiceType
-        )
-        isForegroundActive = true
+        try {
+            foregroundDelegate.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                foregroundServiceType
+            )
+            isForegroundActive = true
+        } catch (se: SecurityException) {
+            Log.e(TAG, "SecurityException starting foreground capture service: ${se.message}", se)
+            _captureState.value = CaptureServiceState.Error("Foreground service permission denied: ${se.message}", se)
+            isCapturing = false
+            stopSelf()
+            return
+        }
 
         // STEP 2: Acquire Wi-Fi low-latency and multicast locks for uninterrupted distribution
         powerLockManager?.acquireAll()

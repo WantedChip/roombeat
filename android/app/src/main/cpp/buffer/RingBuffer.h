@@ -248,7 +248,9 @@ private:
         v |= v >> 4;
         v |= v >> 8;
         v |= v >> 16;
+#if SIZE_MAX > 0xFFFFFFFFULL
         v |= v >> 32;
+#endif
         return v + 1;
     }
 

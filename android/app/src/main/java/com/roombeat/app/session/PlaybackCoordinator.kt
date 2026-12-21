@@ -19,7 +19,7 @@ import java.util.Base64
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Playback coordinator lifecycle states conforming to Roadmap §11.
+ * Playback coordinator lifecycle states for synchronized session rendering.
  */
 enum class PlaybackState {
     IDLE,

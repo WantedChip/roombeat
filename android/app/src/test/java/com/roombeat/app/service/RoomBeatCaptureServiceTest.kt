@@ -372,4 +372,24 @@ class RoomBeatCaptureServiceTest {
         assertNull(service.activeProjectionHandle)
         assertEquals(CaptureServiceState.Active, service.captureState.value)
     }
+
+    @Test
+    fun testStartForegroundSecurityException_TransitionsToErrorWithoutAcquiringLocks() {
+        val throwingDelegate = object : ForegroundDelegate {
+            override fun startForeground(service: Service, id: Int, notification: Notification, type: Int) {
+                throw SecurityException("Starting FGS with type mediaProjection denied")
+            }
+
+            override fun stopForeground(service: Service, flags: Int) {}
+        }
+        service.foregroundDelegate = throwingDelegate
+
+        service.startCapture(Activity.RESULT_OK, Intent())
+
+        assertTrue(service.captureState.value is CaptureServiceState.Error)
+        assertFalse(service.isCapturing)
+        assertFalse(service.isForegroundActive)
+        assertEquals(0, lockFactory.fakeMulticast.acquireCount)
+        assertEquals(0, projectionProvider.getMediaProjectionCount)
+    }
 }

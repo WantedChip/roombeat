@@ -213,4 +213,43 @@ class CaptureFallbackHandlerTest {
         assertEquals(FallbackDestination.LOCAL_STORAGE, FallbackDestination.valueOf("LOCAL_STORAGE"))
         assertEquals(FallbackDestination.SPOTIFY_REMOTE, FallbackDestination.valueOf("SPOTIFY_REMOTE"))
     }
+
+    @kotlinx.coroutines.ExperimentalCoroutinesApi
+    @Test
+    fun testAttachStreamingBridge_DetectsSilenceAfterActiveFrames() = kotlinx.coroutines.test.runTest {
+        val bridge = CaptureStreamingBridge(
+            config = StreamingBridgeConfig(suppressSilence = true),
+            encoder = object : CaptureOpusEncoder {
+                override fun encode(pcmData: ShortArray, frameSize: Int): ByteArray = byteArrayOf(1, 2, 3)
+                override fun encode(pcmData: ShortArray, frameSize: Int, outputBuffer: ByteArray): Int = 3
+            },
+            broadcaster = object : CaptureBroadcaster {
+                override fun sendAudioChunk(
+                    seq: Long,
+                    targetPresentationTimeUs: Long,
+                    opusData: ByteArray,
+                    offset: Int,
+                    length: Int
+                ): Boolean = true
+            }
+        )
+        bridge.start()
+        val job = handler.attachStreamingBridge(bridge, backgroundScope)
+        handler.onAppLaunched(testApp)
+
+        // Emit an active frame
+        bridge.processFrame(CapturedAudioFrame(ShortArray(1920) { 8000 }, isSilent = false, rmsDbfs = -12.0))
+        testScheduler.runCurrent()
+        assertTrue(handler.state.value is FallbackState.ActiveAudio)
+
+        // Now launch monitoring again and emit ONLY silent frames (total activeFramesSent stays 1)
+        handler.onAppLaunched(testApp)
+        clock.advance(6500L)
+        bridge.processFrame(CapturedAudioFrame(ShortArray(1920), isSilent = true, rmsDbfs = -120.0))
+        testScheduler.runCurrent()
+        assertTrue("Silence after prior active frame must trigger OptOutDetected", handler.state.value is FallbackState.OptOutDetected)
+
+        job.cancel()
+        bridge.close()
+    }
 }

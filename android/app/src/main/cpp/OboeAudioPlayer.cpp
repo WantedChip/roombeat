@@ -179,6 +179,7 @@ oboe::Result OboeAudioPlayer::openInternal() {
            ->setSharingMode(oboe::SharingMode::Exclusive)
            ->setFormat(oboe::AudioFormat::Float)
            ->setSampleRate(kDefaultSampleRate)
+           ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
            ->setChannelCount(oboe::ChannelCount::Stereo)
            ->setUsage(oboe::Usage::Media)
            ->setContentType(oboe::ContentType::Music)
@@ -413,7 +414,7 @@ int64_t OboeAudioPlayer::getFramesRead() const {
 }
 
 void OboeAudioPlayer::setAudioSource(std::shared_ptr<AudioSource> source) {
-    audioSource_ = std::move(source);
+    std::atomic_store(&audioSource_, std::move(source));
 }
 
 void OboeAudioPlayer::setAutoReconnect(bool autoReconnect) {
@@ -465,7 +466,7 @@ oboe::DataCallbackResult OboeAudioPlayer::onAudioReady(
     void* audioData,
     int32_t numFrames
 ) {
-    if (!isPlaying_.load(std::memory_order_acquire)) {
+    if (!isPlaying_.load(std::memory_order_acquire) || stream->getChannelCount() != kDefaultChannelCount) {
         std::memset(audioData, 0, numFrames * stream->getBytesPerFrame());
         resetAudioLevels();
         return oboe::DataCallbackResult::Continue;
@@ -477,7 +478,7 @@ oboe::DataCallbackResult OboeAudioPlayer::onAudioReady(
         int32_t framesRendered = 0;
 
         // 1. Render from custom AudioSource provider if registered
-        auto source = audioSource_;
+        auto source = std::atomic_load(&audioSource_);
         if (source) {
             framesRendered = source->renderAudio(floatOut, numFrames);
         }
@@ -513,7 +514,7 @@ oboe::DataCallbackResult OboeAudioPlayer::onAudioReady(
             const int32_t chunkFrames = std::min(numFrames - framesProcessed, kStackFrames);
             int32_t rendered = 0;
 
-            auto source = audioSource_;
+            auto source = std::atomic_load(&audioSource_);
             if (source) {
                 rendered = source->renderAudio(tempFloat, chunkFrames);
             }
