@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.0] - 2026-12-21
+
+### Added
+- **UDP LAN Discovery Fallback**: Added automatic UDP broadcast beacon and probe fallback alongside mDNS/NSD discovery so phones reliably find each other on routers that restrict multicast traffic.
+- **Rebuilt Join Room Flow**: Added live Nearby Rooms discovery list (one-tap join), end-to-end 6-digit room code lookup with loading and error states, and an in-app QR code scanner with runtime Camera permission handling.
+- **Solo Playback Mode**: Hosts can now continue directly to playback with zero connected speakers without being blocked by calibration.
+- **System App Capture Wiring**: Wired Other Apps audio capture consent, foreground service lifecycle, silence fallback handling, and installed media app quick-launch into the main flow.
+
+### Changed
+- **Consumer UI/UX Refresh**: Replaced technical/developer console jargon and bracketed terminal labels with clean, everyday music app copy across Home, Create/Join Room, Choose Music, Sync Speakers, and Now Playing.
+- **Honest Sync & Network States**: Join Room now defaults to Scanning/Disconnected instead of showing a connected state prematurely, and Calibration/Playback only report measured latency and lock status when speakers are actually connected.
+- **Spotify Setup Guard**: Detects unconfigured Spotify developer credentials and cleanly guides users to Other Apps capture instead of attempting a failing sign-in.
+
+### Fixed
+- **Eliminated `127.0.0.1` Loopback Bug**: Host lobby, client console, and QR codes now resolve the active Wi-Fi or portable hotspot LAN IPv4 address (ignoring loopback, cellular, VPN/virtual, and link-local interfaces) and prompt clearly when Wi-Fi/hotspot is off.
+- **Dropped Track State Across Navigation**: Selected local audio files now persist across Choose Music, Sync Speakers, and Now Playing, with persistent SAF read permissions, CSD-preserving decoding (AAC/M4A/Opus/Vorbis/FLAC), accurate frame-rate pacing, and fixed seek/transport alignment.
+- **Visual & Layout Defects**: Fixed overlapping text on Host Lobby, Audio Source bottom bar, and Playback headers; fixed overlapping VU meter scale labels (`+3`/`0`), truncated drift readouts, 2-line Play button wrapping, and speaker pluralization (`1 speaker` / `2 speakers`).
+- **Native Audio & Lifecycle Hardening**: Fixed native jitter buffer lifecycle/use-after-free, array bounds checks, `JNI_ABORT` release flags, serialized capture encoding, atomic audio source handling, sample rate conversion quality, `MulticastLock` acquire/release safety, and session teardown on exit/disconnect.
+- **Site Privacy Alignment & Cleanup**: Aligned web privacy policy disclosures with the in-app privacy policy and removed leftover internal comments from public files.
+
+---
+
 ## [1.0.0] - 2026-09-27
 
 ### Added
