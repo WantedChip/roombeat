@@ -1,6 +1,5 @@
 # ==============================================================================
 # Cloudflare Pages / Workers Edge Caching & Security Headers
-# Sub-phase: v0.9.3
 # ==============================================================================
 
 # Global security headers for all routes

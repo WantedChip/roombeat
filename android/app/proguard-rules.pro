@@ -1,5 +1,5 @@
 # RoomBeat ProGuard & R8 Shrinking, Optimization, and Obfuscation Rules
-# Sub-phase v1.0.2: ProGuard/R8 Rules, Native Library Strip & Release Build Setup
+# Native Library Strip & Release Build Setup
 
 # ---------------------------------------------------------------------------
 # General Optimization & Debugging Attributes

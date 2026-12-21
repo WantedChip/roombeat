@@ -6,8 +6,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Unit verification test suite for Sub-phase v1.0.3:
- * Launch Readiness, Privacy Policy & Human-Run Deployment Checklist.
+ * Unit verification test suite for Launch Readiness, Privacy Policy & Deployment Checklist.
  *
  * Validates:
  * 1. Offline in-app privacy policy document exists in assets and contains all zero-telemetry
@@ -101,7 +100,7 @@ class ReleaseLaunchReadinessTest {
         assertNotNull("build.gradle.kts must exist", buildGradleFile)
         val content = buildGradleFile!!.readText()
 
-        assertTrue("versionName must be 1.1.0 for Phase v1.1", content.contains("versionName = \"1.1.0\""))
+        assertTrue("versionName must be 1.1.0", content.contains("versionName = \"1.1.0\""))
         assertTrue("versionCode must be 2", content.contains("versionCode = 2"))
         assertTrue("minSdk must be 30", content.contains("minSdk = 30"))
         assertTrue("targetSdk must be 35", content.contains("targetSdk = 35"))

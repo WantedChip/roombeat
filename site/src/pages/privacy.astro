@@ -5,7 +5,7 @@ import Footer from '../components/Footer.astro';
 ---
 
 <BaseLayout
-  title="Privacy Policy · RoomBeat Zero Telemetry Audit"
+  title="RoomBeat Privacy Policy · Zero Telemetry Audit"
   description="RoomBeat privacy commitment: 100% on-device operation, zero tracking pings, zero accounts, zero analytics."
 >
   <Header />
@@ -25,9 +25,10 @@ import Footer from '../components/Footer.astro';
 
     <div class="mt-10 space-y-8 font-sans text-base leading-relaxed text-[#35433a] border-t border-[#e0e2d3] pt-8">
       <div>
-        <h2 class="font-sans text-xl font-semibold text-[#062314]">1. Core Architecture: Zero Data Leaves Your Local Network</h2>
+        <h2 class="font-sans text-xl font-semibold text-[#062314]">1. Core Architecture: 100% Offline Local Network</h2>
         <p class="mt-2 text-[#35433a]">
-          RoomBeat is an entirely decentralized peer-to-peer audio rig designed for local network (LAN) and portable Wi-Fi hotspot operation.
+          RoomBeat is an entirely decentralized peer-to-peer audio rig designed for 100% offline local network (LAN) and portable Wi-Fi hotspot operation.
+          Audio packets are broadcast only to the local multicast group <code>239.255.42.99:4242</code> and processed exclusively in volatile RAM (never written to persistent disk storage).
           It does not connect to any central cloud server, does not relay audio packets over the internet, and sends zero analytics or telemetry pings.
         </p>
       </div>
@@ -53,7 +54,7 @@ import Footer from '../components/Footer.astro';
           </div>
           <div class="rounded-[2px] border border-[#e0e2d3] bg-[#fbfbf7] p-3">
             <span class="font-bold text-[#062314]">POST_NOTIFICATIONS:</span>
-            <span class="text-[#626b60] block mt-0.5">Displays the system media notification and persistent room control controls in the notification drawer.</span>
+            <span class="text-[#626b60] block mt-0.5">Displays the system media notification and persistent room playback controls in the notification drawer.</span>
           </div>
         </div>
       </div>

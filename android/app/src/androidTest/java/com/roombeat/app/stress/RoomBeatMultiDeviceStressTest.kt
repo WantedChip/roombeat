@@ -68,7 +68,7 @@ class SimulatedPeerNode(
 }
 
 /**
- * Multi-device end-to-end concurrency & stress testing suite for RoomBeat (Sub-phase v1.0.0).
+ * Multi-device end-to-end concurrency & stress testing suite for RoomBeat.
  *
  * Verifies:
  * 1. 8+ concurrent client devices connecting, calibrating, and streaming audio continuously.

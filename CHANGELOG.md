@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Multi-Source Audio Streaming Pipelines**:
   - **Local Storage Audio**: Storage Access Framework (SAF) document tree loader with real-time metadata extraction (ID3/Vorbis tags, album artwork) and 20ms frame chunking.
   - **System App Audio Capture**: Android 10+ `AudioPlaybackCaptureConfiguration` via `MediaProjection` foreground service (API 30–35+), capturing audio from YouTube, games, browsers, and media players.
-  - **Spotify App Remote SDK**: Integration with Spotify client via secured binder IPC, `SPOTIFY_CMD` protocol synchronization dispatcher, and drift tracking loop.
+  - **Spotify App Remote SDK**: Integration with Spotify client via secured binder IPC, playback command synchronization dispatcher, and drift tracking loop.
 - **Tactile Acoustic Industrial UI & Visualizers**:
   - Jetpack Compose hardware aesthetic theme (`#0B0C0E` chassis, `#13151A` module surface, `#FF5500` signal orange, `#00E599` phosphor lock).
   - High-performance 60fps Multi-Channel VU peak meter canvas with realistic analog decay ballistics.

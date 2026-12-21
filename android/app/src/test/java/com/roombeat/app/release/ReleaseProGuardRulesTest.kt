@@ -14,8 +14,7 @@ import java.io.File
 import java.lang.reflect.Modifier
 
 /**
- * Unit verification test suite for Sub-phase v1.0.2:
- * ProGuard/R8 Rules, Native Library Strip & Release Build Setup.
+ * Unit verification test suite for ProGuard/R8 Rules, Native Library Strip & Release Build Setup.
  *
  * Validates:
  * 1. ProGuard rules coverage for JNI, Oboe, Spotify SDK, Gson, and Kotlinx Serialization.

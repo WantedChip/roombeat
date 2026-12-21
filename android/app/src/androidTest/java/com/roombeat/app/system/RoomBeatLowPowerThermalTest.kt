@@ -18,7 +18,7 @@ import org.junit.runner.RunWith
 import java.util.concurrent.Executor
 
 /**
- * Low-Power Optimization, Thermal Throttling & WakeLock Hardening Verification Suite (v1.0.1).
+ * Low-Power Optimization, Thermal Throttling & WakeLock Hardening Verification Suite.
  *
  * Verifies Definition of Done:
  * 1. Host phone consumes <8% sustained CPU during active 8-device streaming.
