@@ -44,7 +44,7 @@ class NsdHostService(
         /**
          * Default protocol version.
          */
-        const val DEFAULT_VERSION = "1.1.3"
+        const val DEFAULT_VERSION = "1.1.4"
 
         // TXT record attribute keys
         const val ATTRIBUTE_SESSION_ID = "sessionId"

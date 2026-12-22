@@ -1,6 +1,6 @@
 {
   "name": "roombeat-monorepo",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "private": true,
   "description": "RoomBeat monorepo: Native Android audio sync client and Astro landing page",
   "scripts": {

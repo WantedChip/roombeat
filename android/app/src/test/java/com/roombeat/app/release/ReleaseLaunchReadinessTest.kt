@@ -14,7 +14,7 @@ import java.io.File
  * 2. Offline in-app open source licenses document exists in assets with accurate MIT,
  *    Google Oboe (Apache 2.0), Xiph Opus (BSD), and Spotify SDK attributions.
  * 3. Web privacy policy page (site/src/pages/privacy.astro) exists with complete legal disclosures.
- * 4. Application Gradle release configuration declares production versionName "1.1.3",
+ * 4. Application Gradle release configuration declares production versionName "1.1.4",
  *    minSdk 30, and compileSdk 35.
  * 5. Root repository LICENSE file is present with the MIT License and copyright notice.
  */
@@ -100,8 +100,8 @@ class ReleaseLaunchReadinessTest {
         assertNotNull("build.gradle.kts must exist", buildGradleFile)
         val content = buildGradleFile!!.readText()
 
-        assertTrue("versionName must be 1.1.3", content.contains("versionName = \"1.1.3\""))
-        assertTrue("versionCode must be 5", content.contains("versionCode = 5"))
+        assertTrue("versionName must be 1.1.4", content.contains("versionName = \"1.1.4\""))
+        assertTrue("versionCode must be 6", content.contains("versionCode = 6"))
         assertTrue("minSdk must be 30", content.contains("minSdk = 30"))
         assertTrue("targetSdk must be 35", content.contains("targetSdk = 35"))
         assertTrue("compileSdk must be 35", content.contains("compileSdk = 35"))

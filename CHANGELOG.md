@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.4] - 2026-12-22
+
+### Fixed
+- **Silent Speaker Playback (Missing Clock Offset on Audio Chunks)**: Applied the calibrated `clockOffsetMicros` in `MulticastReceiver` when pushing incoming audio frames to the speaker's `AudioJitterBuffer` (with a 5-second uncalibrated skew guard and chunk diagnostics), and avoided double-pushing into both `jitterBuffer` and `nativeEngine` in `MainActivity`.
+- **Duplicate Conflicting `SessionStart` on Play**: Reused `PlaybackCoordinator.targetPresentationTimeUs` in `TransportController.play()` when playback was already scheduled by `startHostPlayback()` instead of broadcasting a second earlier `SessionStart`.
+- **Speaker Now Playing Metadata & Source Pill**: Added `ActivePlaybackHudViewModel.handleRemoteSessionStart(...)` and updated `TransportController.handleSessionStart(...)` to display the host's source pill and track name instead of `"Other Apps"` / `"No track selected"`, and guarded `stopSystemCapturePipeline()` from resetting `activeSource` when joining as a speaker.
+
+---
+
 ## [1.1.3] - 2026-12-22
 
 ### Fixed
