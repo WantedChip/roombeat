@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.1] - 2026-12-22
+
+### Fixed
+- **Create Room Crash on Android 17 (`NullPointerException` in `onServiceRegistered`)**: Fixed a crash when creating a room caused by `AndroidNsdManagerWrapper` assuming `NsdServiceInfo.getServiceType()` (and related platform fields) are non-null in `NsdManager` callbacks. `onServiceRegistered`, `onServiceFound`, `onServiceLost`, and `onServiceResolved` now safely fall back to the requested service record values (and preserve the requested port when the callback reports `0`).
+
+---
+
 ## [1.1.0] - 2026-12-21
 
 ### Added
