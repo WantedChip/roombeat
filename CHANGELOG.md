@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.2] - 2026-12-22
+
+### Fixed
+- **Connect/Disconnect Loop & Incrementing Device Numbers**: Offloaded TCP socket writes called from the Android main thread to a serialized IO dispatcher in `ClientSocketConnection` and `HostSessionServer` (fixing silently swallowed `NetworkOnMainThreadException` that dropped `PeerPong`, `CalibEcho`, and host control commands) and handled `PeerPing` → `PeerPong` directly on the IO reader thread.
+- **Leaked `MulticastReceiver` Sockets on Reconnect**: Closed previous per-connection client instances (including `MulticastReceiver`) before replacing them on a new `RoomJoinAck`.
+- **Audio Multicast Port Mismatch**: Configured `MulticastBroadcaster` in `MainActivity` to use the session's `multicastAddress` and `multicastPort` (`239.255.42.99:50042`) instead of defaulting to port `9876`, matching what clients listen on.
+- **Multicast Beacon Log Spam**: Ignored `MulticastTestBeacon` packets cleanly in `MulticastReceiver` instead of logging them as corrupt datagrams.
+
+---
+
 ## [1.1.1] - 2026-12-22
 
 ### Fixed
