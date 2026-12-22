@@ -29,6 +29,44 @@ class HostSessionServerTest {
     private lateinit var server: HostSessionServer
     private val loopbackHost = "127.0.0.1"
 
+    private fun findFreePortRange(rangeSize: Int = 10): Int {
+        val host = InetAddress.getByName(loopbackHost)
+        val probe = ServerSocket()
+        val startCandidate = try {
+            probe.reuseAddress = true
+            probe.bind(InetSocketAddress(host, 0))
+            probe.localPort
+        } finally {
+            probe.close()
+        }
+
+        val candidates = listOf(
+            (startCandidate..60000 step rangeSize),
+            (20000 until startCandidate step rangeSize)
+        )
+        for (range in candidates) {
+            for (base in range) {
+                if (base + rangeSize - 1 > 65535) continue
+                val opened = mutableListOf<ServerSocket>()
+                val allFree = try {
+                    for (offset in 0 until rangeSize) {
+                        val s = ServerSocket()
+                        s.reuseAddress = true
+                        s.bind(InetSocketAddress(host, base + offset))
+                        opened.add(s)
+                    }
+                    true
+                } catch (_: IOException) {
+                    false
+                } finally {
+                    opened.forEach { runCatching { it.close() } }
+                }
+                if (allFree) return base
+            }
+        }
+        throw IllegalStateException("Could not find contiguous free port range of size $rangeSize")
+    }
+
     @Before
     fun setUp() {
         server = HostSessionServer()
@@ -41,7 +79,8 @@ class HostSessionServerTest {
 
     @Test
     fun testServerBindsAndListensOnLocalAddress() {
-        val port = server.startServer(bindHost = loopbackHost, preferredPort = 8080, maxPort = 8089)
+        val basePort = findFreePortRange(10)
+        val port = server.startServer(bindHost = loopbackHost, preferredPort = basePort, maxPort = basePort + 9)
         assertTrue(server.isRunning)
         assertEquals(port, server.boundPort)
         assertEquals(loopbackHost, server.boundAddress)
@@ -55,35 +94,37 @@ class HostSessionServerTest {
 
     @Test
     fun testPortConflictAutomaticallyIncrements() {
-        // Occupy port 8080 with a dummy ServerSocket
-        val blocker8080 = ServerSocket()
-        blocker8080.reuseAddress = true
-        blocker8080.bind(InetSocketAddress(InetAddress.getByName(loopbackHost), 8080))
+        val basePort = findFreePortRange(6)
+        // Occupy basePort with a dummy ServerSocket
+        val blocker = ServerSocket()
+        blocker.reuseAddress = true
+        blocker.bind(InetSocketAddress(InetAddress.getByName(loopbackHost), basePort))
 
         try {
-            // Start HostSessionServer with preferredPort = 8080
-            val boundPort = server.startServer(bindHost = loopbackHost, preferredPort = 8080, maxPort = 8085)
-            // It should automatically fall back to 8081
-            assertEquals(8081, boundPort)
-            assertEquals(8081, server.boundPort)
+            // Start HostSessionServer with preferredPort = basePort
+            val boundPort = server.startServer(bindHost = loopbackHost, preferredPort = basePort, maxPort = basePort + 5)
+            // It should automatically fall back to basePort + 1
+            assertEquals(basePort + 1, boundPort)
+            assertEquals(basePort + 1, server.boundPort)
             assertTrue(server.isRunning)
         } finally {
-            blocker8080.close()
+            blocker.close()
         }
     }
 
     @Test(expected = IOException::class)
     fun testPortExhaustionThrowsIOException() {
+        val basePort = findFreePortRange(2)
         val blocker1 = ServerSocket()
         val blocker2 = ServerSocket()
         try {
             blocker1.reuseAddress = true
-            blocker1.bind(InetSocketAddress(InetAddress.getByName(loopbackHost), 8080))
+            blocker1.bind(InetSocketAddress(InetAddress.getByName(loopbackHost), basePort))
             blocker2.reuseAddress = true
-            blocker2.bind(InetSocketAddress(InetAddress.getByName(loopbackHost), 8081))
+            blocker2.bind(InetSocketAddress(InetAddress.getByName(loopbackHost), basePort + 1))
 
-            // Range is 8080..8081, both occupied -> should throw IOException
-            server.startServer(bindHost = loopbackHost, preferredPort = 8080, maxPort = 8081)
+            // Range is basePort..basePort+1, both occupied -> should throw IOException
+            server.startServer(bindHost = loopbackHost, preferredPort = basePort, maxPort = basePort + 1)
         } finally {
             blocker1.close()
             blocker2.close()
@@ -93,7 +134,8 @@ class HostSessionServerTest {
     @Test
     fun testMultiplePeerClientsConcurrentCommunication() {
         val clientCount = 8
-        val port = server.startServer(bindHost = loopbackHost, preferredPort = 8080, maxPort = 8089)
+        val basePort = findFreePortRange(10)
+        val port = server.startServer(bindHost = loopbackHost, preferredPort = basePort, maxPort = basePort + 9)
 
         val connectedLatch = CountDownLatch(clientCount)
         val messagesReceivedByServer = CopyOnWriteArrayList<Pair<String, String>>()
@@ -158,7 +200,8 @@ class HostSessionServerTest {
 
     @Test
     fun testCleanServerTerminationAndSocketRelease() {
-        val port = server.startServer(bindHost = loopbackHost, preferredPort = 8080, maxPort = 8089)
+        val basePort = findFreePortRange(10)
+        val port = server.startServer(bindHost = loopbackHost, preferredPort = basePort, maxPort = basePort + 9)
         assertTrue(server.isRunning)
 
         // Connect a client socket
@@ -180,19 +223,36 @@ class HostSessionServerTest {
         assertFalse(server.isRunning)
         assertEquals(0, server.getConnectedClientCount())
 
-        // Verify the port is immediately releasable and can be bound by another socket
-        val newSocket = ServerSocket()
-        newSocket.reuseAddress = true
-        newSocket.bind(InetSocketAddress(InetAddress.getByName(loopbackHost), port))
-        assertTrue(newSocket.isBound)
-        newSocket.close()
-
+        // Close client half so Linux releases the accepted socket from FIN_WAIT_2 immediately
         clientSocket.close()
+
+        // Verify the port is releasable and can be bound by another socket
+        val newSocket = ServerSocket()
+        try {
+            newSocket.reuseAddress = true
+            var bound = false
+            val deadline = System.currentTimeMillis() + 1000L
+            var lastError: IOException? = null
+            while (!bound && System.currentTimeMillis() < deadline) {
+                try {
+                    newSocket.bind(InetSocketAddress(InetAddress.getByName(loopbackHost), port))
+                    bound = true
+                } catch (e: IOException) {
+                    lastError = e
+                    Thread.sleep(15)
+                }
+            }
+            if (!bound && lastError != null) throw lastError
+            assertTrue(newSocket.isBound)
+        } finally {
+            newSocket.close()
+        }
     }
 
     @Test
     fun testSendMessageToSpecificClient() {
-        val port = server.startServer(bindHost = loopbackHost, preferredPort = 8080, maxPort = 8089)
+        val basePort = findFreePortRange(10)
+        val port = server.startServer(bindHost = loopbackHost, preferredPort = basePort, maxPort = basePort + 9)
         val connectedClientIds = CopyOnWriteArrayList<String>()
         val clientConnectedLatch = CountDownLatch(2)
 
@@ -229,7 +289,8 @@ class HostSessionServerTest {
 
     @Test
     fun testDisconnectClient() {
-        val port = server.startServer(bindHost = loopbackHost, preferredPort = 8080, maxPort = 8089)
+        val basePort = findFreePortRange(10)
+        val port = server.startServer(bindHost = loopbackHost, preferredPort = basePort, maxPort = basePort + 9)
         val connectedClientId = CopyOnWriteArrayList<String>()
         val connectLatch = CountDownLatch(1)
         val disconnectLatch = CountDownLatch(1)

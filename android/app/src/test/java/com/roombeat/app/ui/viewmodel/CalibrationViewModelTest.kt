@@ -192,7 +192,7 @@ class CalibrationViewModelTest {
         assertEquals(98, state.networkIntegrityPercent)
         assertNotNull(state.syncLockStamp)
         assertTrue(state.syncLockStamp!!.contains("Speakers synced"))
-        assertTrue(state.syncLockStamp!!.contains("0.3ms"))
+        assertTrue(state.syncLockStamp!!.contains("0.2ms"))
         assertTrue(state.canProceedToAudioSource)
         assertTrue(viewModel.proceedToAudioSource())
         assertTrue(state.peers[0].isLocked)
@@ -334,6 +334,9 @@ class CalibrationViewModelTest {
         assertTrue(handled)
         assertEquals(55_000L, viewModel.uiState.value.lastPulseTimestamp)
         assertEquals(CalibrationStatus.CALIBRATING, viewModel.uiState.value.status)
+        assertEquals(1, viewModel.uiState.value.currentProbeSequence)
+        assertEquals(0, viewModel.uiState.value.countdownRemainingSeconds)
+        assertTrue(viewModel.uiState.value.calibrationProgress > 0f)
 
         val result = RoomBeatPacket.CalibResult(offsetMs = 0.42, rttMs = 3.8, jitterMs = 0.18)
         assertTrue(viewModel.handleIncomingPacket("host-1", result))
@@ -342,9 +345,106 @@ class CalibrationViewModelTest {
         assertEquals(CalibrationStatus.SYNC_LOCKED, state.status)
         assertTrue(state.isSyncLocked)
         assertTrue(state.hasMeasuredPeers)
+        assertEquals(1.0f, state.calibrationProgress, 0.001f)
         assertEquals(0.42, state.averageOffsetMs, 0.001)
         assertNotNull(state.syncLockStamp)
-        assertTrue(state.syncLockStamp!!.contains("0.4ms"))
+        assertTrue(state.syncLockStamp!!.contains("0.2ms"))
+    }
+
+    @Test
+    fun testLargeMonotonicClockOffsetStillLocksWhenJitterIsLow() {
+        viewModel.initAsHost(
+            sessionId = "sess-boot-clock-diff",
+            initialPeers = listOf(PeerNode("peer-1", "Device 1", "192.168.1.10"))
+        )
+
+        // Two phones booted hours apart have a huge raw CLOCK_MONOTONIC offset that gets compensated
+        viewModel.updatePeerMetrics(
+            peerId = "peer-1",
+            offsetMs = 28_800_000.0,
+            rttMs = 4.0,
+            jitterMs = 0.8,
+            packetLossPercent = 0.0,
+            samplesReceived = 50,
+            totalProbes = 50
+        )
+
+        viewModel.evaluateSyncQuality()
+
+        val state = viewModel.uiState.value
+        assertEquals(CalibrationStatus.SYNC_LOCKED, state.status)
+        assertTrue(state.isSyncLocked)
+        assertTrue(state.canProceedToAudioSource)
+        assertTrue(state.peers[0].isLocked)
+        assertTrue(state.syncLockStamp!!.contains("0.8ms"))
+
+        // Client also locks when receiving the compensated result with low jitter
+        viewModel.initAsClient(sessionId = "sess-boot-clock-diff", hostName = "Host")
+        viewModel.handleIncomingPacket(
+            "host",
+            RoomBeatPacket.CalibResult(offsetMs = 28_800_000.0, rttMs = 4.0, jitterMs = 0.8)
+        )
+        assertEquals(CalibrationStatus.SYNC_LOCKED, viewModel.uiState.value.status)
+        assertTrue(viewModel.uiState.value.isSyncLocked)
+        assertEquals(28_800_000.0, viewModel.uiState.value.averageOffsetMs, 0.001)
+    }
+
+    @Test
+    fun testHostBroadcastsCalibResultEvenWhenOffsetExceedsTolerance() = runTest(testDispatcher) {
+        val dispatched = mutableListOf<Pair<String, RoomBeatPacket>>()
+        val localEngine = CalibrationProbeEngine(
+            isHost = true,
+            clock = fakeClock,
+            transport = CalibrationTransport { peerId, packet ->
+                dispatched.add(peerId to packet)
+                true
+            },
+            defaultDispatcher = testDispatcher,
+            probeCount = 1,
+            probeIntervalMs = 0L,
+            probeTimeoutMs = 50L
+        )
+        val localVm = CalibrationViewModel(
+            initialEngine = localEngine,
+            initialMulticastProbe = multicastProbe,
+            clock = fakeClock,
+            defaultDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher
+        )
+        localVm.initAsHost(
+            sessionId = "sess-out-of-tol",
+            initialPeers = listOf(PeerNode("peer-1", "Device 1", "192.168.1.5"))
+        )
+
+        // Dispatch a probe and return an echo with high jitter (>5ms)
+        val job = localEngine.startCalibrationBurst("peer-1")
+        testDispatcher.scheduler.runCurrent()
+        val sentProbe = dispatched.first().second as RoomBeatPacket.CalibProbe
+        fakeClock.advanceMillis(10L)
+        localEngine.handleIncomingPacket(
+            "peer-1",
+            RoomBeatPacket.CalibEcho(t0 = sentProbe.t0, t1 = sentProbe.t0 + 10_000L, t2 = sentProbe.t0 + 10_500L)
+        )
+        advanceUntilIdle()
+        job.join()
+
+        localVm.updatePeerMetrics(
+            peerId = "peer-1",
+            offsetMs = 4.5,
+            rttMs = 45.0,
+            jitterMs = 6.2,
+            packetLossPercent = 10.0,
+            samplesReceived = 10,
+            totalProbes = 10
+        )
+        localVm.evaluateSyncQuality()
+
+        assertEquals(CalibrationStatus.FAILED, localVm.uiState.value.status)
+        assertTrue(
+            "Host must still send CalibResult so client exits CALIBRATING state",
+            dispatched.any { it.first == "peer-1" && it.second is RoomBeatPacket.CalibResult }
+        )
+        localEngine.close()
     }
 
     @Test

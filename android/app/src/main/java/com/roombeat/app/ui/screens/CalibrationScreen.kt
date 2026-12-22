@@ -253,11 +253,15 @@ fun CalibrationScreenContent(
                     text = when {
                         uiState.isMulticastBlocked -> "Wi-Fi is blocking direct speaker sync"
                         uiState.status == CalibrationStatus.CALIBRATING -> {
-                            String.format(
-                                Locale.US,
-                                "Syncing speakers… %ds left",
-                                uiState.countdownRemainingSeconds
-                            )
+                            if (uiState.isHost) {
+                                String.format(
+                                    Locale.US,
+                                    "Syncing speakers… %ds left",
+                                    uiState.countdownRemainingSeconds
+                                )
+                            } else {
+                                "Syncing with host…"
+                            }
                         }
                         showLockedBanner -> "All speakers are in sync"
                         uiState.status == CalibrationStatus.FAILED -> "Sync needs another try"
@@ -304,7 +308,7 @@ fun CalibrationScreenContent(
                             ) {
                                 StatusBeacon(status = BeaconStatus.LOCKED, size = 8.dp)
                                 Text(
-                                    text = "Speakers synced within ±${String.format(Locale.US, "%.1f", uiState.maxOffsetMs)} ms",
+                                    text = "Speakers synced within ±${String.format(Locale.US, "%.1f", uiState.averageJitterMs)} ms",
                                     fontFamily = GeneralSansFontFamily,
                                     fontSize = 14.sp,
                                     color = SyncGreen,
@@ -396,20 +400,28 @@ fun CalibrationScreenContent(
                             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
                         ) {
                             Text(
-                                text = if (uiState.isHost) {
-                                    "Just this phone right now"
-                                } else {
-                                    "Waiting for the host to start sync"
+                                text = when {
+                                    uiState.isHost -> "Just this phone right now"
+                                    uiState.status == CalibrationStatus.CALIBRATING -> "Matching timing with host…"
+                                    uiState.status == CalibrationStatus.SYNC_LOCKED -> "Synced with host"
+                                    uiState.status == CalibrationStatus.FAILED -> "Sync needs another try"
+                                    else -> "Waiting for the host to start sync"
                                 },
                                 style = RoomBeatTheme.typography.headingMd.copy(fontSize = 18.sp),
-                                color = TextBone,
+                                color = when {
+                                    !uiState.isHost && uiState.status == CalibrationStatus.SYNC_LOCKED -> SyncGreen
+                                    !uiState.isHost && uiState.status == CalibrationStatus.FAILED -> SyncRed
+                                    else -> TextBone
+                                },
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                text = if (uiState.isHost) {
-                                    "You can listen on this phone now, or go back to the room to invite friends before syncing."
-                                } else {
-                                    "Keep this screen open — timing will match automatically when the host starts."
+                                text = when {
+                                    uiState.isHost -> "You can listen on this phone now, or go back to the room to invite friends before syncing."
+                                    uiState.status == CalibrationStatus.CALIBRATING -> "Responding to timing checks from the room host. Stay on this screen."
+                                    uiState.status == CalibrationStatus.SYNC_LOCKED -> "Ready to play together as soon as the host starts music."
+                                    uiState.status == CalibrationStatus.FAILED -> "Stay on this screen — timing will update automatically when the host retries."
+                                    else -> "Keep this screen open — timing will match automatically when the host starts."
                                 },
                                 fontFamily = GeneralSansFontFamily,
                                 fontSize = 13.sp,
@@ -569,19 +581,33 @@ fun CalibrationScreenContent(
                             horizontalArrangement = Arrangement.Center
                         ) {
                             StatusBeacon(
-                                status = if (showLockedBanner) BeaconStatus.LOCKED else BeaconStatus.CALIBRATING,
+                                status = when {
+                                    showLockedBanner || (!uiState.isHost && uiState.status == CalibrationStatus.SYNC_LOCKED) -> BeaconStatus.LOCKED
+                                    uiState.status == CalibrationStatus.FAILED -> BeaconStatus.ERROR
+                                    uiState.status == CalibrationStatus.CALIBRATING -> BeaconStatus.CALIBRATING
+                                    else -> BeaconStatus.IDLE
+                                },
                                 size = 8.dp
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (showLockedBanner) {
-                                    "In sync · Waiting for host to start music"
-                                } else {
-                                    "Matching timing with the room host…"
+                                text = when {
+                                    showLockedBanner || (!uiState.isHost && uiState.status == CalibrationStatus.SYNC_LOCKED) ->
+                                        "In sync · Waiting for host to start music"
+                                    uiState.status == CalibrationStatus.CALIBRATING ->
+                                        "Matching timing with the room host…"
+                                    uiState.status == CalibrationStatus.FAILED ->
+                                        "Waiting for host to retry sync…"
+                                    else ->
+                                        "Connected · Waiting for host to start sync"
                                 },
                                 fontFamily = GeneralSansFontFamily,
                                 fontSize = 13.sp,
-                                color = if (showLockedBanner) SyncGreen else TextBone
+                                color = when {
+                                    showLockedBanner || (!uiState.isHost && uiState.status == CalibrationStatus.SYNC_LOCKED) -> SyncGreen
+                                    uiState.status == CalibrationStatus.FAILED -> SyncRed
+                                    else -> TextBone
+                                }
                             )
                         }
                     }

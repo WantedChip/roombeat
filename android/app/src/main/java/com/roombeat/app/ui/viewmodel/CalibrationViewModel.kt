@@ -139,7 +139,8 @@ class CalibrationViewModel(
     val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     val totalDurationSeconds: Int = 5,
-    val syncToleranceMs: Double = 2.0
+    val syncToleranceMs: Double = 2.0,
+    val maxJitterMs: Double = 5.0
 ) : ViewModel() {
 
     var engine: CalibrationProbeEngine? = initialEngine
@@ -652,11 +653,14 @@ class CalibrationViewModel(
             return
         }
 
-        val allPeersWithinTolerance = peers.all { abs(it.offsetMs) < syncToleranceMs }
+        // Raw offset (theta) between two independent CLOCK_MONOTONIC boot clocks is expected to be
+        // large and is compensated by PlaybackCoordinator.clockOffsetMicros. Sync lock quality is
+        // determined by measured jitter stability rather than raw boot-clock offset.
+        val allPeersWithinTolerance = peers.all { it.hasMeasurements && it.jitterMs <= maxJitterMs }
         val summary = recalculateSummary(peers)
 
         if (allPeersWithinTolerance) {
-            val stamp = String.format(Locale.US, "Speakers synced · within ±%.1fms", summary.maxOffset)
+            val stamp = String.format(Locale.US, "Speakers synced · within ±%.1fms", summary.avgJitter)
 
             _uiState.update {
                 it.copy(
@@ -683,9 +687,16 @@ class CalibrationViewModel(
                     hasMeasuredPeers = true,
                     networkIntegrityPercent = summary.networkIntegrityPercent,
                     canProceedToAudioSource = false,
-                    statusMessage = "Speakers are slightly out of sync (>2.0ms). Tap Sync Again."
+                    statusMessage = String.format(
+                        Locale.US,
+                        "Connection jitter is too high (%.1fms > %.1fms). Tap Sync Again.",
+                        summary.avgJitter,
+                        maxJitterMs
+                    )
                 )
             }
+            // Still notify connected peers of the measured result so they exit CALIBRATING cleanly
+            engine?.broadcastAllCalibResults()
         }
     }
 
@@ -711,7 +722,7 @@ class CalibrationViewModel(
                         packetLossPercent = packetLossPercent,
                         samplesReceived = samplesReceived,
                         totalProbes = totalProbes,
-                        isLocked = samplesReceived > 0 && abs(offsetMs) < syncToleranceMs
+                        isLocked = samplesReceived > 0 && jitterMs <= maxJitterMs
                     )
                 } else {
                     peer
@@ -791,11 +802,21 @@ class CalibrationViewModel(
         when (packet) {
             is RoomBeatPacket.CalibProbe -> {
                 val handled = engine?.handleIncomingPacket(senderId, packet) ?: false
-                _uiState.update {
-                    it.copy(
+                _uiState.update { current ->
+                    val nextSeq = if (current.status == CalibrationStatus.CALIBRATING) {
+                        (current.currentProbeSequence + 1).coerceAtMost(current.totalExpectedProbes.coerceAtLeast(1))
+                    } else {
+                        1
+                    }
+                    val total = current.totalExpectedProbes.coerceAtLeast(1)
+                    val progress = (nextSeq.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    current.copy(
                         lastPulseTimestamp = packet.t0,
-                        status = if (!it.isSyncLocked && !it.isMulticastBlocked) CalibrationStatus.CALIBRATING else it.status,
-                        statusMessage = if (!it.isSyncLocked && !it.isMulticastBlocked) "Syncing with host..." else it.statusMessage
+                        currentProbeSequence = nextSeq,
+                        calibrationProgress = if (current.isHost) current.calibrationProgress else progress,
+                        countdownRemainingSeconds = if (current.isHost) current.countdownRemainingSeconds else 0,
+                        status = if (!current.isSyncLocked && !current.isMulticastBlocked) CalibrationStatus.CALIBRATING else current.status,
+                        statusMessage = if (!current.isSyncLocked && !current.isMulticastBlocked) "Syncing with host..." else current.statusMessage
                     )
                 }
                 return handled
@@ -819,10 +840,10 @@ class CalibrationViewModel(
      * Handles incoming calculated calibration results from the host (listener mode).
      */
     fun handleCalibResult(result: RoomBeatPacket.CalibResult) {
-        val isOffsetOk = abs(result.offsetMs) < syncToleranceMs
+        val isSyncOk = result.jitterMs <= maxJitterMs
         val isMulticastOk = !_uiState.value.isMulticastBlocked
-        val isLocked = isOffsetOk && isMulticastOk
-        val stamp = String.format(Locale.US, "Speakers synced · within ±%.1fms", abs(result.offsetMs))
+        val isLocked = isSyncOk && isMulticastOk
+        val stamp = String.format(Locale.US, "Speakers synced · within ±%.1fms", abs(result.jitterMs))
 
         _uiState.update { current ->
             current.copy(
@@ -832,6 +853,8 @@ class CalibrationViewModel(
                 averageJitterMs = result.jitterMs,
                 hasMeasuredPeers = true,
                 isSyncLocked = isLocked,
+                calibrationProgress = 1.0f,
+                countdownRemainingSeconds = 0,
                 status = if (isLocked) CalibrationStatus.SYNC_LOCKED else CalibrationStatus.FAILED,
                 syncLockStamp = if (isLocked) stamp else null,
                 statusMessage = if (isLocked) "Synced with host" else "Sync needs retry"

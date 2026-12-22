@@ -1092,6 +1092,9 @@ class MainActivity : ComponentActivity() {
 
             is RoomBeatPacket.CalibProbe,
             is RoomBeatPacket.CalibResult -> {
+                if (packet is RoomBeatPacket.CalibResult) {
+                    playbackCoordinator?.clockOffsetMicros = kotlin.math.round(packet.offsetMs * 1000.0).toLong()
+                }
                 if (backstack.lastOrNull() !is AppScreen.Calibration &&
                     backstack.lastOrNull() !is AppScreen.ActivePlayback
                 ) {

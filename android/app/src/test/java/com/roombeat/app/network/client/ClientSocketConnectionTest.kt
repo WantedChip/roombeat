@@ -8,6 +8,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketAddress
 import java.net.SocketTimeoutException
@@ -21,6 +24,20 @@ class ClientSocketConnectionTest {
     private lateinit var server: HostSessionServer
     private lateinit var client: ClientSocketConnection
     private val loopbackHost = "127.0.0.1"
+
+    private fun startServerOnFreePort(): Int {
+        val host = InetAddress.getByName(loopbackHost)
+        val probe = ServerSocket()
+        val base = try {
+            probe.reuseAddress = true
+            probe.bind(InetSocketAddress(host, 0))
+            probe.localPort
+        } finally {
+            probe.close()
+        }
+        val preferred = base.coerceIn(20000, 60000)
+        return server.startServer(bindHost = loopbackHost, preferredPort = preferred, maxPort = preferred + 100)
+    }
 
     @Before
     fun setUp() {
@@ -36,7 +53,7 @@ class ClientSocketConnectionTest {
 
     @Test
     fun testConnectAndExchangeMessages() = runBlocking {
-        val port = server.startServer(bindHost = loopbackHost, preferredPort = 8080, maxPort = 8089)
+        val port = startServerOnFreePort()
 
         val serverReceivedMessage = CountDownLatch(1)
         val clientReceivedMessage = CountDownLatch(1)
@@ -109,7 +126,7 @@ class ClientSocketConnectionTest {
 
     @Test
     fun testReconnectionLogicOnUnexpectedServerDrop() = runBlocking {
-        val port = server.startServer(bindHost = loopbackHost, preferredPort = 8080, maxPort = 8089)
+        val port = startServerOnFreePort()
 
         client.reconnectDelayMs = 100L
         client.maxReconnectAttempts = 3
@@ -162,7 +179,7 @@ class ClientSocketConnectionTest {
 
     @Test
     fun testReconnectionExhaustionWhenServerStaysDown() = runBlocking {
-        val port = server.startServer(bindHost = loopbackHost, preferredPort = 8080, maxPort = 8089)
+        val port = startServerOnFreePort()
 
         client.reconnectDelayMs = 50L
         client.maxReconnectAttempts = 2
@@ -202,7 +219,7 @@ class ClientSocketConnectionTest {
 
     @Test
     fun testExplicitDisconnectDoesNotTriggerReconnect() = runBlocking {
-        val port = server.startServer(bindHost = loopbackHost, preferredPort = 8080, maxPort = 8089)
+        val port = startServerOnFreePort()
 
         client.reconnectDelayMs = 50L
         client.maxReconnectAttempts = 3
