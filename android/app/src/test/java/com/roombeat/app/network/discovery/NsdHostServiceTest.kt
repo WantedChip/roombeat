@@ -175,4 +175,76 @@ class NsdHostServiceTest {
         assertEquals(HostRegistrationState.UNREGISTERED, hostService.currentState)
         assertFalse(fakeWrapper.isRegistrationListenerHeld)
     }
+
+    @Test
+    fun `toRegisteredRecord falls back safely when platform callback omits serviceType or port`() {
+        val fallback = NsdServiceRecord(
+            serviceName = "RoomBeat-room-abc",
+            serviceType = NsdHostService.SERVICE_TYPE,
+            port = 42420,
+            attributes = mapOf("sessionId" to "room-abc")
+        )
+
+        val record = AndroidNsdManagerWrapper.toRegisteredRecord(
+            registeredName = "RoomBeat-room-abc (1)",
+            registeredType = null,
+            registeredPort = 0,
+            fallback = fallback
+        )
+
+        assertEquals("RoomBeat-room-abc (1)", record.serviceName)
+        assertEquals(NsdHostService.SERVICE_TYPE, record.serviceType)
+        assertEquals(42420, record.port)
+        assertEquals(mapOf("sessionId" to "room-abc"), record.attributes)
+    }
+
+    @Test
+    fun `toRegisteredRecord falls back when platform callback returns blank or null fields`() {
+        val fallback = NsdServiceRecord(
+            serviceName = "RoomBeat-room-xyz",
+            serviceType = NsdHostService.SERVICE_TYPE,
+            port = 8080
+        )
+
+        val record = AndroidNsdManagerWrapper.toRegisteredRecord(
+            registeredName = null,
+            registeredType = "   ",
+            registeredPort = -1,
+            fallback = fallback
+        )
+
+        assertEquals("RoomBeat-room-xyz", record.serviceName)
+        assertEquals(NsdHostService.SERVICE_TYPE, record.serviceType)
+        assertEquals(8080, record.port)
+    }
+
+    @Test
+    fun `toDiscoveredRecord and toResolvedRecord handle null platform fields safely`() {
+        val discovered = AndroidNsdManagerWrapper.toDiscoveredRecord(
+            serviceName = null,
+            serviceType = null,
+            fallbackServiceType = NsdClientDiscovery.SERVICE_TYPE
+        )
+        assertEquals("", discovered.serviceName)
+        assertEquals(NsdClientDiscovery.SERVICE_TYPE, discovered.serviceType)
+
+        val fallback = NsdServiceRecord(
+            serviceName = "RoomBeat-peer",
+            serviceType = NsdClientDiscovery.SERVICE_TYPE,
+            port = 9000
+        )
+        val resolved = AndroidNsdManagerWrapper.toResolvedRecord(
+            resolvedName = null,
+            resolvedType = null,
+            resolvedPort = 0,
+            fallback = fallback,
+            hostAddress = "192.168.1.50",
+            attributes = mapOf("pin" to "123456")
+        )
+        assertEquals("RoomBeat-peer", resolved.serviceName)
+        assertEquals(NsdClientDiscovery.SERVICE_TYPE, resolved.serviceType)
+        assertEquals("192.168.1.50", resolved.hostAddress)
+        assertEquals(9000, resolved.port)
+        assertEquals(mapOf("pin" to "123456"), resolved.attributes)
+    }
 }

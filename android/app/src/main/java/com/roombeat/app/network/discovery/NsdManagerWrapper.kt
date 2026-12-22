@@ -92,6 +92,42 @@ class AndroidNsdManagerWrapper(
 
     companion object {
         private const val TAG = "AndroidNsdWrapper"
+
+        internal fun toRegisteredRecord(
+            registeredName: String?,
+            registeredType: String?,
+            registeredPort: Int,
+            fallback: NsdServiceRecord
+        ): NsdServiceRecord = NsdServiceRecord(
+            serviceName = registeredName?.takeIf { it.isNotBlank() } ?: fallback.serviceName,
+            serviceType = registeredType?.takeIf { it.isNotBlank() } ?: fallback.serviceType,
+            port = if (registeredPort > 0) registeredPort else fallback.port,
+            attributes = fallback.attributes
+        )
+
+        internal fun toDiscoveredRecord(
+            serviceName: String?,
+            serviceType: String?,
+            fallbackServiceType: String
+        ): NsdServiceRecord = NsdServiceRecord(
+            serviceName = serviceName.orEmpty(),
+            serviceType = serviceType?.takeIf { it.isNotBlank() } ?: fallbackServiceType
+        )
+
+        internal fun toResolvedRecord(
+            resolvedName: String?,
+            resolvedType: String?,
+            resolvedPort: Int,
+            fallback: NsdServiceRecord,
+            hostAddress: String?,
+            attributes: Map<String, String>
+        ): NsdServiceRecord = NsdServiceRecord(
+            serviceName = resolvedName?.takeIf { it.isNotBlank() } ?: fallback.serviceName,
+            serviceType = resolvedType?.takeIf { it.isNotBlank() } ?: fallback.serviceType,
+            hostAddress = hostAddress,
+            port = if (resolvedPort > 0) resolvedPort else fallback.port,
+            attributes = attributes
+        )
     }
 
     private val appContext = context.applicationContext ?: context
@@ -125,11 +161,11 @@ class AndroidNsdManagerWrapper(
 
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(registeredInfo: NsdServiceInfo) {
-                val registeredRecord = NsdServiceRecord(
-                    serviceName = registeredInfo.serviceName,
-                    serviceType = registeredInfo.serviceType,
-                    port = registeredInfo.port,
-                    attributes = record.attributes
+                val registeredRecord = toRegisteredRecord(
+                    registeredName = registeredInfo.serviceName,
+                    registeredType = registeredInfo.serviceType,
+                    registeredPort = registeredInfo.port,
+                    fallback = record
                 )
                 Log.d(TAG, "Host service registered: ${registeredRecord.serviceName}")
                 callback.onServiceRegistered(registeredRecord)
@@ -219,17 +255,19 @@ class AndroidNsdManagerWrapper(
             }
 
             override fun onServiceFound(info: NsdServiceInfo) {
-                val record = NsdServiceRecord(
+                val record = toDiscoveredRecord(
                     serviceName = info.serviceName,
-                    serviceType = info.serviceType
+                    serviceType = info.serviceType,
+                    fallbackServiceType = serviceType
                 )
                 callback.onServiceFound(record)
             }
 
             override fun onServiceLost(info: NsdServiceInfo) {
-                val record = NsdServiceRecord(
+                val record = toDiscoveredRecord(
                     serviceName = info.serviceName,
-                    serviceType = info.serviceType
+                    serviceType = info.serviceType,
+                    fallbackServiceType = serviceType
                 )
                 callback.onServiceLost(record)
             }
@@ -303,14 +341,14 @@ class AndroidNsdManagerWrapper(
         val listener = object : NsdManager.ResolveListener {
             override fun onServiceResolved(resolvedInfo: NsdServiceInfo) {
                 val host = extractIpv4Host(resolvedInfo)
-                val port = resolvedInfo.port
                 val attributes = convertAttributes(resolvedInfo.attributes)
 
-                val resolvedRecord = NsdServiceRecord(
-                    serviceName = resolvedInfo.serviceName,
-                    serviceType = resolvedInfo.serviceType,
+                val resolvedRecord = toResolvedRecord(
+                    resolvedName = resolvedInfo.serviceName,
+                    resolvedType = resolvedInfo.serviceType,
+                    resolvedPort = resolvedInfo.port,
+                    fallback = record,
                     hostAddress = host,
-                    port = port,
                     attributes = attributes
                 )
                 callback.onServiceResolved(resolvedRecord)
