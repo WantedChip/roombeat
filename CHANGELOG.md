@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.3] - 2026-12-22
+
+### Fixed
+- **Client Stuck at `5s` Sync Countdown**: Updated client `CalibProbe` / `CalibResult` handling in `CalibrationViewModel` and `CalibrationScreen` to track real probe progress, show `"Syncing with host…"` instead of the frozen host countdown, and reflect `CALIBRATING`, `SYNC_LOCKED`, and `FAILED` states on participants.
+- **Host Always Broadcasts `CalibResult`**: Host now broadcasts `CalibResult` even when sync fails so participating phones always exit `CALIBRATING` cleanly instead of hanging.
+- **Boot-Clock Offset Sync Check & Offset Wiring**: Evaluated sync lock quality using measured jitter stability (`<= 5.0ms`) instead of requiring raw `CLOCK_MONOTONIC` boot-clock offset `< 2.0ms`, displayed jitter precision on the sync banner, and applied the measured `CalibResult.offsetMs` to the client's `PlaybackCoordinator.clockOffsetMicros`.
+- **Flaky CI Port-8080 Tests**: Updated `HostSessionServerTest` and `ClientSocketConnectionTest` to bind unique free ephemeral port ranges per test and close `clientSocket` before rebinding in `testCleanServerTerminationAndSocketRelease`, eliminating Linux `BindException` failures in Android CI.
+
+---
+
 ## [1.1.2] - 2026-12-22
 
 ### Fixed
