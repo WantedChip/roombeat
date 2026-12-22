@@ -1,7 +1,10 @@
 package com.roombeat.app.network.client
 
+import android.os.Looper
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -39,6 +42,7 @@ class ClientSocketConnection(
     private val socketFactory: SocketFactory = SocketFactory { Socket() }
 ) {
     companion object {
+        private const val TAG = "ClientSocketConnection"
         const val DEFAULT_CONNECT_TIMEOUT_MS = 5000
         const val DEFAULT_MAX_RECONNECT_ATTEMPTS = 3
         const val DEFAULT_RECONNECT_DELAY_MS = 1000L
@@ -85,6 +89,15 @@ class ClientSocketConnection(
     private val manualDisconnect = AtomicBoolean(false)
     private var readJob: Job? = null
     private var reconnectJob: Job? = null
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val writeDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+    private fun isOnMainThread(): Boolean = try {
+        val main = Looper.getMainLooper()
+        main != null && Looper.myLooper() == main
+    } catch (_: Throwable) {
+        false
+    }
 
     /**
      * Establishes a TCP connection to the host session server.
@@ -125,6 +138,7 @@ class ClientSocketConnection(
             }
 
             _state.value = ConnectionState.CONNECTED
+            Log.i(TAG, "Connected to host $host:$port")
             listener?.onConnected()
 
             startReadLoop(s)
@@ -217,6 +231,7 @@ class ClientSocketConnection(
                     }
 
                     _state.value = ConnectionState.CONNECTED
+                    Log.i(TAG, "Reconnected to host $host:$port on attempt $attempt")
                     listener?.onConnected()
                     startReadLoop(s)
                     connected = true
@@ -242,7 +257,16 @@ class ClientSocketConnection(
      */
     fun sendMessage(message: String): Boolean {
         if (_state.value != ConnectionState.CONNECTED) return false
+        if (isOnMainThread()) {
+            scope.launch(writeDispatcher) {
+                writeMessageNow(message)
+            }
+            return true
+        }
+        return writeMessageNow(message)
+    }
 
+    private fun writeMessageNow(message: String): Boolean {
         return try {
             synchronized(writeLock) {
                 val w = writer ?: return false
@@ -256,7 +280,8 @@ class ClientSocketConnection(
                 w.flush()
                 true
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to send message: ${e.message}")
             false
         }
     }

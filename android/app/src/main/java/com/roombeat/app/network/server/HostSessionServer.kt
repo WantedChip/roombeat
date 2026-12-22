@@ -1,8 +1,11 @@
 package com.roombeat.app.network.server
 
+import android.os.Looper
+import android.util.Log
 import com.roombeat.app.network.NetworkInterfaceHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,6 +59,10 @@ class HostSessionServer(
         fun onError(error: Throwable) {}
     }
 
+    companion object {
+        private const val TAG = "HostSessionServer"
+    }
+
     private val _state = MutableStateFlow(ServerState.STOPPED)
     val state: StateFlow<ServerState> = _state.asStateFlow()
 
@@ -75,6 +82,15 @@ class HostSessionServer(
 
     private val clients = ConcurrentHashMap<String, ConnectedClient>()
     private val clientIdCounter = AtomicInteger(0)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val writeDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+    private fun isOnMainThread(): Boolean = try {
+        val main = Looper.getMainLooper()
+        main != null && Looper.myLooper() == main
+    } catch (_: Throwable) {
+        false
+    }
 
     private class ConnectedClient(
         val id: String,
@@ -97,7 +113,8 @@ class HostSessionServer(
                     writer.flush()
                     true
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to send message to client $id: ${e.message}")
                 false
             }
         }
@@ -217,6 +234,7 @@ class HostSessionServer(
         val remoteAddress = socket.remoteSocketAddress?.toString() ?: "unknown"
         val client = ConnectedClient(clientId, socket, remoteAddress)
         clients[clientId] = client
+        Log.i(TAG, "Client connected: $clientId ($remoteAddress)")
 
         listener?.onClientConnected(clientId, remoteAddress)
 
@@ -248,6 +266,12 @@ class HostSessionServer(
      */
     fun sendMessage(clientId: String, message: String): Boolean {
         val client = clients[clientId] ?: return false
+        if (isOnMainThread()) {
+            scope.launch(writeDispatcher) {
+                client.send(message)
+            }
+            return true
+        }
         return client.send(message)
     }
 
@@ -257,8 +281,18 @@ class HostSessionServer(
      * @return Number of peers to which the message was successfully dispatched.
      */
     fun broadcastMessage(message: String): Int {
+        val snapshot = ArrayList(clients.values)
+        if (snapshot.isEmpty()) return 0
+        if (isOnMainThread()) {
+            scope.launch(writeDispatcher) {
+                for (client in snapshot) {
+                    client.send(message)
+                }
+            }
+            return snapshot.size
+        }
         var successCount = 0
-        for (client in clients.values) {
+        for (client in snapshot) {
             if (client.send(message)) {
                 successCount++
             }
@@ -271,6 +305,7 @@ class HostSessionServer(
      */
     fun disconnectClient(clientId: String, reason: String? = null) {
         val client = clients.remove(clientId) ?: return
+        Log.i(TAG, "Disconnecting client $clientId: ${reason ?: "unspecified"}")
         client.close()
         listener?.onClientDisconnected(clientId, reason)
     }

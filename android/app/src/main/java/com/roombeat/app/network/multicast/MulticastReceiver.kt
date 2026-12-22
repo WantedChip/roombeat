@@ -70,6 +70,14 @@ class MulticastReceiver(
         const val RECEIVE_BUFFER_SIZE = 4096
         const val RECEIVE_TIMEOUT_MS = 200
 
+        internal fun isControlBeacon(data: ByteArray): Boolean {
+            return try {
+                PacketSerializer.deserialize(data) is RoomBeatPacket.MulticastTestBeacon
+            } catch (_: Exception) {
+                false
+            }
+        }
+
         /**
          * Safely parses an incoming datagram payload into an [AudioChunkData].
          * Supports both ultra-compact binary framing ("RBAC") and JSON [RoomBeatPacket.AudioChunk].
@@ -248,6 +256,8 @@ class MulticastReceiver(
                     } catch (e: Exception) {
                         Log.w(TAG, "Error in onChunkReceived callback: ${e.message}")
                     }
+                } else if (isControlBeacon(datagram.data)) {
+                    // MulticastHealthProbe shares port 50042; ignore its test beacons cleanly.
                 } else {
                     _corruptPacketsCount.incrementAndGet()
                     Log.w(TAG, "Dropped corrupt or unparseable datagram (${datagram.data.size} bytes)")

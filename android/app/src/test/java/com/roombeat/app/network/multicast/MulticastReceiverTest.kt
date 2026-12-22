@@ -383,4 +383,42 @@ class MulticastReceiverTest {
 
         receiver.close()
     }
+
+    @Test
+    fun multicastTestBeacons_areIgnoredWithoutIncrementingCorruptCount() {
+        val receivedChunks = CopyOnWriteArrayList<AudioChunkData>()
+        receiver.onChunkReceived = { seq, targetTime, opus ->
+            receivedChunks.add(AudioChunkData(seq, targetTime, opus))
+        }
+
+        receiver.start()
+
+        val beaconBytes = MulticastHealthProbe.encodeBeacon(
+            RoomBeatPacket.MulticastTestBeacon(
+                seq = 1,
+                sessionId = "sess-beacon",
+                timestampMs = 1234L,
+                totalBurst = 10
+            )
+        )
+        fakeSocket.enqueuePacket(MulticastDatagramPacket(beaconBytes, "239.255.42.99", 50042))
+
+        val validData = MulticastBroadcaster.encodeBinary(
+            seq = 101L,
+            targetPresentationTime = 5000L,
+            opusData = byteArrayOf(7, 8, 9)
+        )
+        fakeSocket.enqueuePacket(MulticastDatagramPacket(validData, "239.255.42.99", 50042))
+
+        val deadline = System.currentTimeMillis() + 1000
+        while (receiver.receivedPacketsCount < 1 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+        }
+
+        assertEquals(1L, receiver.receivedPacketsCount)
+        assertEquals(0L, receiver.corruptPacketsCount)
+        assertEquals(101L, receivedChunks[0].seq)
+
+        receiver.close()
+    }
 }

@@ -619,7 +619,10 @@ class MainActivity : ComponentActivity() {
             // Attach core audio/sync pipeline on host
             val engine = ensureNativeAudioEngine()
             val jb = ensureJitterBuffer()
-            val broadcaster = MulticastBroadcaster()
+            val broadcaster = MulticastBroadcaster(
+                multicastAddress = manager.multicastAddress,
+                port = manager.multicastPort
+            )
             multicastBroadcaster = broadcaster
 
             val calibEng = CalibrationProbeEngine(
@@ -885,6 +888,13 @@ class MainActivity : ComponentActivity() {
 
             override fun onMessageReceived(message: String) {
                 val packet = PacketSerializer.deserialize(message) ?: return
+                if (packet is RoomBeatPacket.PeerPing) {
+                    teardownManager?.notifyPacketReceived()
+                    socket.sendMessage(
+                        PacketSerializer.serialize(RoomBeatPacket.PeerPong(timestampMs = packet.timestampMs))
+                    )
+                    return
+                }
                 runOnUiThread {
                     handleClientIncomingPacket(packet, socket)
                 }
@@ -925,6 +935,23 @@ class MainActivity : ComponentActivity() {
             is RoomBeatPacket.RoomJoinAck -> {
                 lanDiscoveryManager?.stopDiscovery()
                 activeSessionId = packet.sessionId
+
+                // Clean up previous per-connection client instances (e.g. after reconnect)
+                // to avoid leaking MulticastReceiver sockets and duplicate receive loops.
+                teardownManager?.close()
+                teardownManager = null
+                transportController?.close()
+                transportController = null
+                playbackCoordinator?.close()
+                playbackCoordinator = null
+                driftController?.close()
+                driftController = null
+                calibrationEngine?.close()
+                calibrationEngine = null
+                multicastReceiver?.close()
+                multicastReceiver = null
+                sessionManager?.leaveRoom()
+                sessionManager = null
 
                 val clientTransport = object : PeerSessionTransport {
                     override fun sendToPeer(peerId: String, packet: RoomBeatPacket): Boolean {
@@ -1294,7 +1321,10 @@ class MainActivity : ComponentActivity() {
 
         val engine = SystemAudioCaptureEngine()
         val bridge = CaptureStreamingBridge(
-            broadcaster = multicastBroadcaster ?: MulticastBroadcaster().also { multicastBroadcaster = it },
+            broadcaster = multicastBroadcaster ?: MulticastBroadcaster(
+                multicastAddress = sessionManager?.multicastAddress ?: PeerSessionManager.DEFAULT_MULTICAST_ADDR,
+                port = sessionManager?.multicastPort ?: PeerSessionManager.DEFAULT_MULTICAST_PORT
+            ).also { multicastBroadcaster = it },
             jitterBuffer = jb
         )
         val fallback = CaptureFallbackHandler(
