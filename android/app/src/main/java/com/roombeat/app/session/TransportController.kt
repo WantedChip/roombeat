@@ -153,6 +153,19 @@ class TransportController(
 
         scheduledJob?.cancel()
 
+        val coordState = coordinator.state.value
+        val coordTargetUs = coordinator.targetPresentationTimeUs.value
+        if ((coordState == PlaybackState.SCHEDULING || coordState == PlaybackState.BUFFERING) && coordTargetUs > 0L) {
+            _state.update { it.copy(status = TransportStatus.BUFFERING) }
+            scheduledJob = scheduler.scheduleTrigger(coordTargetUs, scope) {
+                decoder?.resume()
+                coordinator.resume()
+                _state.update { it.copy(status = TransportStatus.PLAYING) }
+                startPositionTicker()
+            }
+            return
+        }
+
         val nowUs = clock.nowMicros()
         val tExec = nowUs + COMMAND_EXECUTION_DELAY_MICROS
 
@@ -300,7 +313,19 @@ class TransportController(
 
         coordinator.handleSessionStart(packet)
         jitterBuffer.targetStartTimeUs = tTargetLocal
-        _state.update { it.copy(status = TransportStatus.BUFFERING) }
+        val title = packet.mediaId.ifBlank { _state.value.trackTitle }
+        val artist = when (packet.sourceType) {
+            "SYSTEM_CAPTURE" -> "Host device audio"
+            "SPOTIFY" -> "Spotify · Room host"
+            else -> if (isHost) _state.value.artist else "Playing from host"
+        }
+        _state.update {
+            it.copy(
+                status = TransportStatus.BUFFERING,
+                trackTitle = title,
+                artist = artist
+            )
+        }
 
         scheduledJob = scheduler.scheduleTrigger(tTargetLocal, scope) {
             _state.update {

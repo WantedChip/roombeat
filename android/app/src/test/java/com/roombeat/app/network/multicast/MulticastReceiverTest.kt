@@ -421,4 +421,29 @@ class MulticastReceiverTest {
 
         receiver.close()
     }
+
+    @Test
+    fun translatePresentationTimeUs_shiftsByClockOffsetAndGuardsUncalibratedSkew() {
+        // Peer clock is 4000s ahead of host clock
+        val hostPts = 1_000_350_000L
+        val offsetUs = 4_000_000_000L
+        val peerNowUs = 5_000_000_000L
+
+        assertEquals(
+            5_000_350_000L,
+            MulticastReceiver.translatePresentationTimeUs(hostPts, offsetUs, peerNowUs)
+        )
+
+        // If offset is 0 (uncalibrated) and host/peer boot clocks differ by hours, play unscheduled (0L)
+        assertEquals(
+            0L,
+            MulticastReceiver.translatePresentationTimeUs(hostPts, 0L, peerNowUs)
+        )
+
+        // Zero host PTS stays zero
+        assertEquals(
+            0L,
+            MulticastReceiver.translatePresentationTimeUs(0L, offsetUs, peerNowUs)
+        )
+    }
 }

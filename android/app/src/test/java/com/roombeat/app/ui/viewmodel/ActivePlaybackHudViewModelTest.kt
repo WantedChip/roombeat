@@ -350,4 +350,18 @@ class ActivePlaybackHudViewModelTest {
         assertEquals(2, telemetry.peerCount)
         assertTrue(telemetry.isLocked)
     }
+
+    @Test
+    fun testHandleRemoteSessionStartUpdatesSourceAndTrackMetadata() {
+        viewModel.setRoomInfo("Living Room", "sess-1", isHost = false, localDeviceId = "peer-1")
+        viewModel.setSystemCaptureMode(active = false)
+        assertEquals(ActiveAudioSource.SYSTEM_CAPTURE, viewModel.uiState.value.activeSource)
+
+        viewModel.handleRemoteSessionStart(sourceType = "LOCAL_FILE", mediaId = "Blue Hair")
+        val state = viewModel.uiState.value
+        assertEquals(ActiveAudioSource.LOCAL_MUSIC, state.activeSource)
+        assertEquals("Local Music", state.sourceLabel)
+        assertEquals("Blue Hair", state.transportState.trackTitle)
+        assertEquals("Playing from host", state.transportState.artist)
+    }
 }

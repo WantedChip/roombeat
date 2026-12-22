@@ -984,8 +984,9 @@ class MainActivity : ComponentActivity() {
                     multicastAddress = packet.multicastAddr,
                     port = packet.multicastPort,
                     context = applicationContext,
-                    nativeEngine = engine,
-                    jitterBuffer = jb
+                    nativeEngine = null, // JitterBuffer is already attached to engine; avoid double-push
+                    jitterBuffer = jb,
+                    clockOffsetProvider = { playbackCoordinator?.currentClockOffsetMicros ?: 0L }
                 )
                 multicastReceiver = receiver
                 receiver.start()
@@ -1104,6 +1105,10 @@ class MainActivity : ComponentActivity() {
             }
 
             is RoomBeatPacket.SessionStart -> {
+                playbackViewModel.handleRemoteSessionStart(
+                    sourceType = packet.sourceType,
+                    mediaId = packet.mediaId
+                )
                 if (backstack.lastOrNull() !is AppScreen.ActivePlayback) {
                     backstack = backstack + AppScreen.ActivePlayback
                 }
@@ -1402,7 +1407,9 @@ class MainActivity : ComponentActivity() {
         captureServiceStateJob = null
         stopCaptureEngineOnly()
         isCaptureActive = false
-        playbackViewModel.setSystemCaptureMode(false)
+        if (selectedSourceKind == SelectedSourceKind.SYSTEM_CAPTURE) {
+            playbackViewModel.setSystemCaptureMode(false)
+        }
 
         if (isCaptureServiceBound) {
             runCatching { unbindService(captureServiceConnection) }

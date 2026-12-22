@@ -350,6 +350,41 @@ class ActivePlaybackHudViewModel(
     }
 
     /**
+     * Updates playback metadata and source pill on participating speaker phones
+     * when the room host starts playback.
+     */
+    fun handleRemoteSessionStart(sourceType: String, mediaId: String) {
+        val resolvedSource = when (sourceType) {
+            "SYSTEM_CAPTURE" -> ActiveAudioSource.SYSTEM_CAPTURE
+            "SPOTIFY" -> ActiveAudioSource.SPOTIFY
+            else -> ActiveAudioSource.LOCAL_MUSIC
+        }
+        val title = mediaId.ifBlank {
+            when (resolvedSource) {
+                ActiveAudioSource.LOCAL_MUSIC -> "Host Music"
+                ActiveAudioSource.SYSTEM_CAPTURE -> "Other Apps Audio"
+                ActiveAudioSource.SPOTIFY -> "Spotify"
+            }
+        }
+        val artist = when (resolvedSource) {
+            ActiveAudioSource.LOCAL_MUSIC -> "Playing from host"
+            ActiveAudioSource.SYSTEM_CAPTURE -> "Host device audio"
+            ActiveAudioSource.SPOTIFY -> "Spotify · Room host"
+        }
+        _uiState.update { current ->
+            current.copy(
+                activeSource = resolvedSource,
+                playbackErrorMessage = null,
+                transportState = current.transportState.copy(
+                    trackTitle = title,
+                    artist = artist,
+                    isHost = current.isHost
+                )
+            )
+        }
+    }
+
+    /**
      * Switches the active playback screen into Other Apps (system audio capture) mode.
      */
     fun setSystemCaptureMode(active: Boolean, label: String = "Other Apps Audio") {

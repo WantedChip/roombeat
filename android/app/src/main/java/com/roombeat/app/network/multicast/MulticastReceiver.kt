@@ -61,6 +61,8 @@ class MulticastReceiver(
     var nativeEngine: NativeAudioEngine? = null,
     var jitterBuffer: AudioJitterBuffer? = null,
     var onChunkReceived: ((seq: Long, targetPresentationTime: Long, opusData: ByteArray) -> Unit)? = null,
+    var clockOffsetProvider: (() -> Long)? = null,
+    var clockProviderUs: () -> Long = { System.nanoTime() / 1_000L },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : AutoCloseable {
 
@@ -69,6 +71,24 @@ class MulticastReceiver(
         const val MULTICAST_LOCK_TAG = "RoomBeat:MulticastReceiver"
         const val RECEIVE_BUFFER_SIZE = 4096
         const val RECEIVE_TIMEOUT_MS = 200
+        const val MAX_CLOCK_SKEW_GUARD_US = 5_000_000L // 5s sanity guard when clock offset is uncalibrated
+
+        internal fun translatePresentationTimeUs(
+            hostPresentationTimeUs: Long,
+            clockOffsetUs: Long,
+            localNowUs: Long
+        ): Long {
+            if (hostPresentationTimeUs <= 0L) return 0L
+            val shifted = hostPresentationTimeUs + clockOffsetUs
+            // If shifted timestamp is wildly far from local CLOCK_MONOTONIC (>5s), clock sync
+            // wasn't completed yet (e.g. host skipped sync). Return 0 so jitter buffer plays
+            // immediately once target depth is filled instead of muting forever or dropping all frames.
+            return if (kotlin.math.abs(shifted - localNowUs) > MAX_CLOCK_SKEW_GUARD_US) {
+                0L
+            } else {
+                shifted
+            }
+        }
 
         internal fun isControlBeacon(data: ByteArray): Boolean {
             return try {
@@ -228,31 +248,66 @@ class MulticastReceiver(
                     _lastReceivedSeq.set(chunk.seq)
                     _lastReceivedTimestampMs.set(System.currentTimeMillis())
 
-                    // Route directly to jitter buffer if attached
-                    try {
-                        jitterBuffer?.pushPacket(
-                            sequenceNumber = chunk.seq,
-                            presentationTimeUs = chunk.targetPresentationTime,
-                            payload = chunk.opusData
+                    val offsetProvider = clockOffsetProvider
+                    val offsetUs = offsetProvider?.invoke() ?: 0L
+                    val localNowUs = clockProviderUs()
+                    val localPresentationTimeUs = if (offsetProvider != null) {
+                        translatePresentationTimeUs(
+                            hostPresentationTimeUs = chunk.targetPresentationTime,
+                            clockOffsetUs = offsetUs,
+                            localNowUs = localNowUs
                         )
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Error pushing chunk to jitterBuffer: ${e.message}")
+                    } else {
+                        chunk.targetPresentationTime
+                    }
+                    val packetNum = _receivedPacketsCount.get()
+                    if (packetNum == 1L && chunk.targetPresentationTime > 0L && localPresentationTimeUs == 0L) {
+                        Log.w(
+                            TAG,
+                            "Clock offset uncalibrated (hostPts=${chunk.targetPresentationTime}, offset=$offsetUs, now=$localNowUs); playing unscheduled"
+                        )
                     }
 
-                    // Route to native audio engine if attached
-                    try {
-                        nativeEngine?.pushAudioChunk(
-                            seq = chunk.seq,
-                            presentationTimeUs = chunk.targetPresentationTime,
-                            opusData = chunk.opusData
+                    // Route to jitter buffer if attached
+                    var queued = false
+                    val jb = jitterBuffer
+                    if (jb != null) {
+                        try {
+                            queued = jb.pushPacket(
+                                sequenceNumber = chunk.seq,
+                                presentationTimeUs = localPresentationTimeUs,
+                                payload = chunk.opusData
+                            )
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Error pushing chunk to jitterBuffer: ${e.message}")
+                        }
+                    }
+
+                    // Route to native audio engine if attached (MainActivity passes null to avoid double-push)
+                    val eng = nativeEngine
+                    if (eng != null) {
+                        try {
+                            val engQueued = eng.pushAudioChunk(
+                                seq = chunk.seq,
+                                presentationTimeUs = localPresentationTimeUs,
+                                opusData = chunk.opusData
+                            )
+                            if (jb == null) queued = engQueued
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Error pushing chunk to nativeEngine: ${e.message}")
+                        }
+                    }
+
+                    if (packetNum == 1L || packetNum % 250L == 0L) {
+                        Log.i(
+                            TAG,
+                            "Audio chunk #$packetNum seq=${chunk.seq} bytes=${chunk.opusData.size} queued=$queued hostPts=${chunk.targetPresentationTime} localPts=$localPresentationTimeUs offsetUs=$offsetUs"
                         )
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Error pushing chunk to nativeEngine: ${e.message}")
                     }
 
                     // Route to registered listener/consumer callback
                     try {
-                        onChunkReceived?.invoke(chunk.seq, chunk.targetPresentationTime, chunk.opusData)
+                        onChunkReceived?.invoke(chunk.seq, localPresentationTimeUs, chunk.opusData)
                     } catch (e: Exception) {
                         Log.w(TAG, "Error in onChunkReceived callback: ${e.message}")
                     }
