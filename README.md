@@ -5,7 +5,7 @@
 ### Turn a room full of phones into a unified, phase-locked sound system.
 **No Bluetooth range limits. No cloud relay. Zero accounts. 100% offline.**
 
-[![Version](https://img.shields.io/badge/Release-v1.1.4-FF5500?style=for-the-badge&logo=android&logoColor=white)](https://github.com/WantedChip/RoomBeat/releases/latest)
+[![Version](https://img.shields.io/badge/Release-v1.1.5-FF5500?style=for-the-badge&logo=android&logoColor=white)](https://github.com/WantedChip/RoomBeat/releases/latest)
 [![Download Latest APK](https://img.shields.io/badge/Download-Latest%20APK-00E599?style=for-the-badge&logo=android&logoColor=black)](https://github.com/WantedChip/RoomBeat/releases/latest)
 [![Deployed with Cloudflare Workers](https://img.shields.io/badge/Deployed%20with-Cloudflare%20Workers-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)](https://roombeat.sohamlabs.workers.dev)
 [![Android](https://img.shields.io/badge/Android-11%2B%20(API%2030%2B)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#)
@@ -107,7 +107,7 @@ Play with the interactive 4-node soundboard, drag faders, inject network latency
 ## 📖 Documentation & Community
 
 - 📚 **[Documentation Hub](./docs/README.md)** — Complete technical and user guides for RoomBeat.
-- 📜 **[Changelog](./CHANGELOG.md)** — Detailed record of release milestones and technical features (latest: v1.1.4).
+- 📜 **[Changelog](./CHANGELOG.md)** — Detailed record of release milestones and technical features (latest: v1.1.5).
 - 🤝 **[Contributing Guidelines](./CONTRIBUTING.md)** — Guide to local environment setup, Gradle/npm commands, and PR submissions.
 - 🛡️ **[Code of Conduct](./CODE_OF_CONDUCT.md)** — Contributor Covenant community pledge.
 - 🔒 **[Security Policy](./SECURITY.md)** — Vulnerability reporting guidelines and security principles.

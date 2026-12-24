@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.5] - 2026-12-24
+
+### Fixed
+- **Pause → Play Silent Playback Drop**: Re-anchored `PlaybackCoordinator` sequence base and presentation timestamps on resume (`TransportController.play()`), ignored duplicate `play()` calls while already `PLAYING`, flushed stale frames via `SessionSeek` so existing peers re-align, and resumed decoding immediately to pre-buffer during the 350 ms lead window instead of dropping resumed frames as late (`> 40 ms`).
+- **Timeline Scrubbing & Rapid `±10s` Seek Silence**: Added `seekGeneration` in `LocalAudioDecoder` to discard stale in-flight pre-seek frames, clamped seek bounds to `[0, durationMs]`, re-anchored `PlaybackCoordinator` and flushed `AudioJitterBuffer` with matching sequence/timestamps, kept the decoder running to pre-buffer immediately after seek, and removed double-seek calls between `ActivePlaybackHudViewModel` and `TransportController`.
+- **`MediaCodec` Stop Race Condition**: Synchronized `MediaCodec` operations in `LocalAudioDecoder` with `codecLock` and guarded `releaseOutputBuffer()` against `IllegalStateException` during teardown.
+- **Duplicate Session Teardown**: Added `ActivePlaybackHudViewModel.clearSessionBindings()` and detached teardown references before invoking `onSessionEndRequested` in `MainActivity`, eliminating `AudioJitterBuffer is closed` warnings and redundant `OboeAudioPlayer` instantiation on session end.
+- **Live Sound Levels (VU Meter) Not Moving**: Wired 50 ms polling of `NativeAudioEngine.getAudioLevels()` into `AudioRmsAnalyzer` via `ActivePlaybackHudViewModel.bindNativeAudioEngine(...)` for both host and speaker devices, and merged live levels by channel ID in `ActivePlaybackHudScreen` so connected peers remain visible.
+
+### Added
+- **Lightweight Playback Diagnostics**: Added throttled runtime logging in `PlaybackCoordinator`, `TransportController`, `LocalAudioDecoder`, and `MulticastBroadcaster` (zero logging inside the real-time C++ audio callback) covering state transitions, seek/resume re-anchoring, and jitter buffer drop/PLC/underrun counters.
+
+---
+
 ## [1.1.4] - 2026-12-22
 
 ### Fixed

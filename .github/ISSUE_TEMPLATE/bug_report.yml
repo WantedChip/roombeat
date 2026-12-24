@@ -36,7 +36,7 @@ body:
     attributes:
       label: RoomBeat Version
       description: App version or git commit hash.
-      placeholder: "v1.1.4 (Build 6) or commit hash"
+      placeholder: "v1.1.5 (Build 7) or commit hash"
     validations:
       required: true
   - type: textarea
