@@ -137,10 +137,16 @@ class MulticastBroadcaster(
                 AudioFraming.JSON -> encodeJson(seq, targetPresentationTime, opusData, offset, length)
             }
             socketWrapper.send(bytes, multicastAddress, port)
-            _totalPacketsSent.incrementAndGet()
+            val sentCount = _totalPacketsSent.incrementAndGet()
             _totalBytesSent.addAndGet(bytes.size.toLong())
             _lastSentSeq.set(seq)
             _lastSentTimestampMs.set(System.currentTimeMillis())
+            if (sentCount == 1L || sentCount % 250L == 0L) {
+                Log.i(
+                    TAG,
+                    "Sent audio chunk #$sentCount seq=$seq bytes=${bytes.size} framing=$framing pts=$targetPresentationTime dest=$multicastAddress:$port"
+                )
+            }
             true
         } catch (e: Exception) {
             if (!isClosed.get()) {

@@ -102,7 +102,21 @@ class PlaybackCoordinator(
     val receivedChunkCount: StateFlow<Long> = _receivedChunkCount.asStateFlow()
 
     private val chunkCounter = AtomicLong(0L)
+    private val streamBaseSeq = AtomicLong(0L)
+    private val streamEpoch = AtomicLong(0L)
     private var countdownJob: Job? = null
+
+    /**
+     * Current next sequence number to be assigned by [streamAudioFrame].
+     */
+    val currentChunkSeq: Long
+        get() = chunkCounter.get()
+
+    /**
+     * Current monotonic epoch incremented on every start, resume re-anchor, seek, or stop.
+     */
+    val currentStreamEpoch: Long
+        get() = streamEpoch.get()
 
     /**
      * Current clock offset $\theta$ in microseconds to convert host timestamps into local clock frame.
@@ -131,8 +145,15 @@ class PlaybackCoordinator(
         _currentMediaId.value = mediaId
         _currentSourceType.value = sourceType
         _targetPresentationTimeUs.value = targetTimeUs
+        streamBaseSeq.set(0L)
         chunkCounter.set(0L)
+        streamEpoch.incrementAndGet()
         _broadcastChunkCount.value = 0L
+
+        Log.i(
+            TAG,
+            "startHostPlayback: media=$mediaId source=$sourceType targetUs=$targetTimeUs leadMs=${LEAD_TIME_MICROS / 1_000L} prebuffer=${prebufferPackets.size} epoch=${streamEpoch.get()}"
+        )
 
         updateState(PlaybackState.SCHEDULING)
 
@@ -193,12 +214,15 @@ class PlaybackCoordinator(
         updateState(PlaybackState.SCHEDULING)
 
         // Adjust T_target to local clock frame using peer clock offset theta
-        val targetLocalTimeUs = if (isHost) {
-            packet.targetPresentationTime
-        } else {
-            packet.targetPresentationTime + currentClockOffsetMicros
-        }
+        val offsetUs = if (isHost) 0L else currentClockOffsetMicros
+        val targetLocalTimeUs = packet.targetPresentationTime + offsetUs
         _targetPresentationTimeUs.value = targetLocalTimeUs
+        streamEpoch.incrementAndGet()
+
+        Log.i(
+            TAG,
+            "handleSessionStart: isHost=$isHost media=${packet.mediaId} hostTargetUs=${packet.targetPresentationTime} localTargetUs=$targetLocalTimeUs offsetUs=$offsetUs"
+        )
 
         // Arm local jitter buffer with adjusted local target start timestamp
         jitterBuffer.targetStartTimeUs = targetLocalTimeUs
@@ -210,16 +234,50 @@ class PlaybackCoordinator(
     }
 
     /**
+     * Re-anchors the active stream timeline so the next frame emitted by [streamAudioFrame]
+     * starts at sequence [newStartSeq] with presentation timestamp [newTargetPresentationTimeUs].
+     *
+     * Must be called whenever playback resumes from pause or seeks to a new position, so
+     * presentation timestamps stay aligned with `CLOCK_MONOTONIC` and are not dropped as late.
+     */
+    fun reanchor(
+        newStartSeq: Long,
+        newTargetPresentationTimeUs: Long,
+        reason: String = "reanchor"
+    ) {
+        val clampedSeq = newStartSeq.coerceAtLeast(0L)
+        streamBaseSeq.set(clampedSeq)
+        chunkCounter.set(clampedSeq)
+        _targetPresentationTimeUs.value = newTargetPresentationTimeUs
+        val epoch = streamEpoch.incrementAndGet()
+        countdownJob?.cancel()
+        countdownJob = null
+        updateState(PlaybackState.BUFFERING)
+        armCountdownScheduler(newTargetPresentationTimeUs)
+        Log.i(
+            TAG,
+            "reanchor($reason): baseSeq=$clampedSeq targetUs=$newTargetPresentationTimeUs epoch=$epoch"
+        )
+    }
+
+    /**
      * Streams an individual Opus audio frame during active playback (Host).
      */
     fun streamAudioFrame(
         opusData: ByteArray,
         offset: Int = 0,
-        length: Int = opusData.size
+        length: Int = opusData.size,
+        expectedEpoch: Long? = null
     ): Long {
+        if (expectedEpoch != null && expectedEpoch != streamEpoch.get()) {
+            return -1L
+        }
+
         val seq = chunkCounter.getAndIncrement()
+        val baseSeq = streamBaseSeq.get()
+        val frameOffset = (seq - baseSeq).coerceAtLeast(0L)
         val targetTimeUs = _targetPresentationTimeUs.value
-        val framePresentationTimeUs = targetTimeUs + (seq * FRAME_DURATION_MICROS)
+        val framePresentationTimeUs = targetTimeUs + (frameOffset * FRAME_DURATION_MICROS)
 
         if (isHost) {
             broadcaster?.sendAudioChunk(
@@ -232,13 +290,24 @@ class PlaybackCoordinator(
             _broadcastChunkCount.value++
         }
 
-        jitterBuffer.pushPacket(
+        val queued = jitterBuffer.pushPacket(
             sequenceNumber = seq,
             presentationTimeUs = framePresentationTimeUs,
             payload = opusData,
             offset = offset,
             length = length
         )
+
+        val relCount = frameOffset + 1L
+        if (relCount == 1L || relCount % 100L == 0L || !queued) {
+            val stats = runCatching { jitterBuffer.getStats() }.getOrNull()
+            val nowUs = clock.nowMicros()
+            val deltaMs = (framePresentationTimeUs - nowUs) / 1_000L
+            Log.d(
+                TAG,
+                "streamFrame seq=$seq queued=$queued leadMs=$deltaMs stats=[rx=${stats?.totalPacketsReceived} played=${stats?.packetsPlayed} q=${stats?.currentQueuedFrames} plc=${stats?.plcCount} late=${stats?.latePacketsDropped} dup=${stats?.duplicatePacketsDropped} und=${stats?.underrunCount}]"
+            )
+        }
 
         return framePresentationTimeUs
     }
@@ -296,6 +365,11 @@ class PlaybackCoordinator(
     fun handleSessionPause(packet: RoomBeatPacket.SessionPause) {
         countdownJob?.cancel()
         countdownJob = null
+        val stats = runCatching { jitterBuffer.getStats() }.getOrNull()
+        Log.i(
+            TAG,
+            "handleSessionPause: atUs=${packet.atPresentationTime} seq=${chunkCounter.get()} stats=[q=${stats?.currentQueuedFrames} played=${stats?.packetsPlayed} late=${stats?.latePacketsDropped} plc=${stats?.plcCount} und=${stats?.underrunCount}]"
+        )
         updateState(PlaybackState.PAUSED)
         listener?.onPlaybackPaused(packet.atPresentationTime)
     }
@@ -306,7 +380,15 @@ class PlaybackCoordinator(
     fun handleSessionStop(packet: RoomBeatPacket.SessionStop) {
         countdownJob?.cancel()
         countdownJob = null
-        jitterBuffer.reset()
+        streamEpoch.incrementAndGet()
+        val stats = runCatching { jitterBuffer.getStats() }.getOrNull()
+        Log.i(
+            TAG,
+            "handleSessionStop: atUs=${packet.atPresentationTime} seq=${chunkCounter.get()} stats=[q=${stats?.currentQueuedFrames} played=${stats?.packetsPlayed} late=${stats?.latePacketsDropped} plc=${stats?.plcCount} und=${stats?.underrunCount}]"
+        )
+        runCatching { jitterBuffer.reset() }.onFailure {
+            Log.w(TAG, "Skipping jitterBuffer.reset() on stop: ${it.message}")
+        }
         updateState(PlaybackState.STOPPED)
         listener?.onPlaybackStopped()
     }
@@ -384,7 +466,9 @@ class PlaybackCoordinator(
         _currentSourceType.value = null
         _broadcastChunkCount.value = 0L
         _receivedChunkCount.value = 0L
+        streamBaseSeq.set(0L)
         chunkCounter.set(0L)
+        streamEpoch.incrementAndGet()
         updateState(PlaybackState.IDLE)
     }
 

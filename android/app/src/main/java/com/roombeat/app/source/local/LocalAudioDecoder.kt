@@ -385,6 +385,9 @@ class LocalAudioDecoder(
     private var decodeScope: CoroutineScope? = null
     private var decodeJob: Job? = null
 
+    private val codecLock = Any()
+    private val seekGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+
     @Volatile
     private var pendingSeekUs: Long? = null
 
@@ -393,6 +396,13 @@ class LocalAudioDecoder(
 
     @Volatile
     private var currentPresentationTimeUs = 0L
+
+    /**
+     * Current seek generation counter; incremented on every [seekTo] so stale in-flight
+     * decoded frames from before a seek are discarded instead of emitted.
+     */
+    val currentSeekGeneration: Long
+        get() = seekGeneration.get()
 
     /**
      * Initializes extractor and codec, loading audio track metadata.
@@ -431,9 +441,15 @@ class LocalAudioDecoder(
             val cod = codecFactory()
             cod.configure(trackFormat)
             cod.start()
-            this.codec = cod
+            synchronized(codecLock) {
+                this.codec = cod
+            }
 
             this.encoder = opusEncoderFactory()
+            Log.i(
+                TAG,
+                "Prepared decoder: mime=${trackFormat.mimeType} sampleRate=${trackFormat.sampleRate} ch=${trackFormat.channelCount} durationMs=${trackFormat.durationUs / 1_000L}"
+            )
             return true
         } catch (e: Throwable) {
             Log.e(TAG, "Failed to prepare LocalAudioDecoder for $uri", e)
@@ -455,6 +471,7 @@ class LocalAudioDecoder(
                 }
             }
             DecoderState.PAUSED -> {
+                Log.i(TAG, "Resuming decoder at posMs=${_positionUs.value / 1_000L}")
                 _state.value = DecoderState.PLAYING
             }
             DecoderState.PREPARING -> {
@@ -483,6 +500,7 @@ class LocalAudioDecoder(
      */
     fun pause() {
         if (_state.value == DecoderState.PLAYING) {
+            Log.i(TAG, "Pausing decoder at posMs=${_positionUs.value / 1_000L}")
             _state.value = DecoderState.PAUSED
         }
     }
@@ -499,17 +517,21 @@ class LocalAudioDecoder(
      */
     fun seekTo(positionUs: Long) {
         val target = positionUs.coerceAtLeast(0L)
+        val gen = seekGeneration.incrementAndGet()
         pendingSeekUs = target
         _positionUs.value = target
         currentPresentationTimeUs = target
         currentFrameSeq = target / FRAME_DURATION_US
+        Log.i(TAG, "seekTo requested: posMs=${target / 1_000L} seq=$currentFrameSeq gen=$gen state=${_state.value}")
     }
 
     /**
      * Stops decoding and releases resources.
      */
     fun stop() {
+        Log.i(TAG, "Stopping decoder at posMs=${_positionUs.value / 1_000L} seq=$currentFrameSeq")
         _state.value = DecoderState.STOPPED
+        seekGeneration.incrementAndGet()
         decodeJob?.cancel()
         decodeJob = null
         close()
@@ -536,6 +558,7 @@ class LocalAudioDecoder(
         var outputEos = false
         var pacingStartNs = System.nanoTime()
         var pacedFramesSinceReset = 0L
+        var loopSeekGen = seekGeneration.get()
 
         try {
             while (decodeScope?.isActive == true &&
@@ -546,18 +569,32 @@ class LocalAudioDecoder(
                 // 1. Handle pending seek request
                 val seekTarget = pendingSeekUs
                 if (seekTarget != null) {
+                    val activeGen = seekGeneration.get()
                     pendingSeekUs = null
-                    ext.seekTo(seekTarget, MediaExtractorFacade.SEEK_CLOSEST_SYNC)
-                    val sampleTime = ext.getSampleTime()
-                    cod.flush()
-                    resamplerPipe.reset()
-                    chunker.reset()
-                    inputEos = false
-                    outputEos = false
-                    val actualPos = if (sampleTime >= 0) sampleTime else seekTarget
-                    _positionUs.value = actualPos
-                    currentPresentationTimeUs = actualPos
-                    currentFrameSeq = actualPos / FRAME_DURATION_US
+                    var stoppedDuringSeek = false
+                    synchronized(codecLock) {
+                        if (_state.value == DecoderState.STOPPED || codec == null) {
+                            stoppedDuringSeek = true
+                        } else {
+                            ext.seekTo(seekTarget, MediaExtractorFacade.SEEK_CLOSEST_SYNC)
+                            val sampleTime = ext.getSampleTime()
+                            cod.flush()
+                            resamplerPipe.reset()
+                            chunker.reset()
+                            inputEos = false
+                            outputEos = false
+                            val actualPos = if (sampleTime >= 0) sampleTime else seekTarget
+                            _positionUs.value = actualPos
+                            currentPresentationTimeUs = actualPos
+                            currentFrameSeq = actualPos / FRAME_DURATION_US
+                            Log.i(
+                                TAG,
+                                "seek applied: requestedMs=${seekTarget / 1_000L} actualMs=${actualPos / 1_000L} gen=$activeGen"
+                            )
+                        }
+                    }
+                    if (stoppedDuringSeek) break
+                    loopSeekGen = activeGen
                     pacingStartNs = System.nanoTime()
                     pacedFramesSinceReset = 0L
                 }
@@ -581,87 +618,126 @@ class LocalAudioDecoder(
 
                 // 3. Feed input buffers into MediaCodec
                 if (!inputEos) {
-                    val inIndex = cod.dequeueInputBuffer(1000L)
-                    if (inIndex >= 0) {
-                        val inBuffer = cod.getInputBuffer(inIndex)
-                        if (inBuffer != null) {
-                            inBuffer.clear()
-                            val bytesRead = ext.readSampleData(inBuffer, 0)
-                            if (bytesRead < 0) {
-                                cod.queueInputBuffer(
-                                    index = inIndex,
-                                    offset = 0,
-                                    size = 0,
-                                    presentationTimeUs = 0L,
-                                    flags = CodecBufferInfo.BUFFER_FLAG_END_OF_STREAM
-                                )
-                                inputEos = true
-                            } else {
-                                val sampleTimeUs = ext.getSampleTime()
-                                val sampleFlags = ext.getSampleFlags()
-                                cod.queueInputBuffer(
-                                    index = inIndex,
-                                    offset = 0,
-                                    size = bytesRead,
-                                    presentationTimeUs = sampleTimeUs,
-                                    flags = sampleFlags
-                                )
-                                ext.advance()
+                    synchronized(codecLock) {
+                        if (_state.value == DecoderState.STOPPED || codec == null) return@synchronized
+                        val inIndex = cod.dequeueInputBuffer(1000L)
+                        if (inIndex >= 0) {
+                            val inBuffer = cod.getInputBuffer(inIndex)
+                            if (inBuffer != null) {
+                                inBuffer.clear()
+                                val bytesRead = ext.readSampleData(inBuffer, 0)
+                                if (bytesRead < 0) {
+                                    cod.queueInputBuffer(
+                                        index = inIndex,
+                                        offset = 0,
+                                        size = 0,
+                                        presentationTimeUs = 0L,
+                                        flags = CodecBufferInfo.BUFFER_FLAG_END_OF_STREAM
+                                    )
+                                    inputEos = true
+                                } else {
+                                    val sampleTimeUs = ext.getSampleTime()
+                                    val sampleFlags = ext.getSampleFlags()
+                                    cod.queueInputBuffer(
+                                        index = inIndex,
+                                        offset = 0,
+                                        size = bytesRead,
+                                        presentationTimeUs = sampleTimeUs,
+                                        flags = sampleFlags
+                                    )
+                                    ext.advance()
+                                }
                             }
                         }
                     }
                 }
 
                 // 4. Retrieve decoded output buffers from MediaCodec
-                val outIndex = cod.dequeueOutputBuffer(bufferInfo, 1000L)
+                var outIndex = MediaCodecStatus.INFO_TRY_AGAIN_LATER
+                var pcmShorts: ShortArray? = null
+                var formatChanged: AudioTrackFormat? = null
+                var isEos = false
+
+                synchronized(codecLock) {
+                    if (_state.value == DecoderState.STOPPED || codec == null) return
+                    outIndex = cod.dequeueOutputBuffer(bufferInfo, 1000L)
+                    when {
+                        outIndex == MediaCodecStatus.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            formatChanged = cod.getOutputFormat()
+                        }
+                        outIndex >= 0 -> {
+                            val outBuffer = cod.getOutputBuffer(outIndex)
+                            if (outBuffer != null && bufferInfo.size > 0) {
+                                outBuffer.position(bufferInfo.offset)
+                                outBuffer.limit(bufferInfo.offset + bufferInfo.size)
+                                outBuffer.order(ByteOrder.LITTLE_ENDIAN)
+
+                                val shortCount = bufferInfo.size / 2
+                                if (shortCount > 0) {
+                                    val copy = ShortArray(shortCount)
+                                    outBuffer.asShortBuffer().get(copy)
+                                    pcmShorts = copy
+                                }
+                            }
+                            isEos = bufferInfo.isEndOfStream
+                            if (_state.value != DecoderState.STOPPED && codec != null) {
+                                try {
+                                    cod.releaseOutputBuffer(outIndex, false)
+                                } catch (e: IllegalStateException) {
+                                    Log.w(TAG, "Ignoring releaseOutputBuffer race during teardown: ${e.message}")
+                                    return
+                                }
+                            }
+                        }
+                    }
+                }
+
                 when {
                     outIndex == MediaCodecStatus.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val newFmt = cod.getOutputFormat()
-                        resamplerPipe.configure(newFmt.sampleRate, newFmt.channelCount)
+                        val newFmt = formatChanged
+                        if (newFmt != null) {
+                            resamplerPipe.configure(newFmt.sampleRate, newFmt.channelCount)
+                        }
                     }
                     outIndex == MediaCodecStatus.INFO_TRY_AGAIN_LATER -> {
                         yield()
                     }
                     outIndex >= 0 -> {
-                        val outBuffer = cod.getOutputBuffer(outIndex)
-                        if (outBuffer != null && bufferInfo.size > 0) {
-                            outBuffer.position(bufferInfo.offset)
-                            outBuffer.limit(bufferInfo.offset + bufferInfo.size)
-                            outBuffer.order(ByteOrder.LITTLE_ENDIAN)
+                        // Drop stale decoded audio if a new seek arrived while decoding this buffer
+                        if (pendingSeekUs != null || seekGeneration.get() != loopSeekGen || _state.value == DecoderState.STOPPED) {
+                            continue
+                        }
 
-                            val shortCount = bufferInfo.size / 2
-                            if (shortCount > 0) {
-                                val pcmShorts = ShortArray(shortCount)
-                                outBuffer.asShortBuffer().get(pcmShorts)
+                        val samples = pcmShorts
+                        if (samples != null) {
+                            // Resample to 48kHz stereo
+                            val resampled = resamplerPipe.resample(samples)
 
-                                // Resample to 48kHz stereo
-                                val resampled = resamplerPipe.resample(pcmShorts)
-
-                                // Slice into exact 20ms frames and Opus encode
-                                chunker.pushShort(resampled) { frame ->
-                                    val bytes = enc.encode(frame, OpusConstants.FRAME_SIZE_SAMPLES, opusBuffer)
-                                    if (bytes > 0) {
-                                        val opusPacket = opusBuffer.copyOf(bytes)
-                                        val frameTime = currentPresentationTimeUs
-                                        currentPresentationTimeUs += FRAME_DURATION_US
-                                        val opusFrame = DecodedOpusFrame(
-                                            seq = currentFrameSeq++,
-                                            opusData = opusPacket,
-                                            sampleCountPerChannel = OpusConstants.FRAME_SIZE_SAMPLES,
-                                            presentationTimeUs = frameTime
-                                        )
-                                        _frames.tryEmit(opusFrame)
-                                        onFrameListener?.invoke(opusFrame)
-                                        _positionUs.value = frameTime
-                                        if (paceToRealtime) {
-                                            pacedFramesSinceReset++
-                                        }
+                            // Slice into exact 20ms frames and Opus encode
+                            chunker.pushShort(resampled) { frame ->
+                                if (pendingSeekUs != null || seekGeneration.get() != loopSeekGen || _state.value != DecoderState.PLAYING) {
+                                    return@pushShort
+                                }
+                                val bytes = enc.encode(frame, OpusConstants.FRAME_SIZE_SAMPLES, opusBuffer)
+                                if (bytes > 0) {
+                                    val opusPacket = opusBuffer.copyOf(bytes)
+                                    val frameTime = currentPresentationTimeUs
+                                    currentPresentationTimeUs += FRAME_DURATION_US
+                                    val opusFrame = DecodedOpusFrame(
+                                        seq = currentFrameSeq++,
+                                        opusData = opusPacket,
+                                        sampleCountPerChannel = OpusConstants.FRAME_SIZE_SAMPLES,
+                                        presentationTimeUs = frameTime
+                                    )
+                                    _frames.tryEmit(opusFrame)
+                                    onFrameListener?.invoke(opusFrame)
+                                    _positionUs.value = frameTime
+                                    if (paceToRealtime) {
+                                        pacedFramesSinceReset++
                                     }
                                 }
                             }
                         }
-
-                        cod.releaseOutputBuffer(outIndex, false)
 
                         if (paceToRealtime && pacedFramesSinceReset > 0L) {
                             val targetElapsedNs = pacedFramesSinceReset * FRAME_DURATION_US * 1_000L
@@ -672,7 +748,7 @@ class LocalAudioDecoder(
                             }
                         }
 
-                        if (bufferInfo.isEndOfStream) {
+                        if (isEos && pendingSeekUs == null && seekGeneration.get() == loopSeekGen) {
                             outputEos = true
                             // Flush trailing chunk
                             chunker.flushShort(zeroPad = true) { finalFrame ->
@@ -689,6 +765,7 @@ class LocalAudioDecoder(
                                     onFrameListener?.invoke(opusFrame)
                                 }
                             }
+                            Log.i(TAG, "Decoder reached EOS after seq=$currentFrameSeq")
                             _state.value = DecoderState.COMPLETED
                             onCompletionListener?.invoke()
                         }
@@ -709,20 +786,22 @@ class LocalAudioDecoder(
         decodeJob = null
         decodeScope = null
 
-        try {
-            codec?.close()
-        } catch (_: Throwable) {}
-        codec = null
+        synchronized(codecLock) {
+            try {
+                codec?.close()
+            } catch (_: Throwable) {}
+            codec = null
 
-        try {
-            extractor?.close()
-        } catch (_: Throwable) {}
-        extractor = null
+            try {
+                extractor?.close()
+            } catch (_: Throwable) {}
+            extractor = null
 
-        try {
-            encoder?.close()
-        } catch (_: Throwable) {}
-        encoder = null
+            try {
+                encoder?.close()
+            } catch (_: Throwable) {}
+            encoder = null
+        }
 
         resamplerPipe.reset()
         chunker.reset()

@@ -542,4 +542,138 @@ class TransportControllerTest {
         coordinator.close()
         jitterBuffer.close()
     }
+
+    @Test
+    fun testPauseThenResumeReanchorsTimelineWithoutDroppingLateFrames() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        val testScope = TestScope(testDispatcher)
+
+        val fakeClock = FakeMonotonicClock(initialNanos = 1_000_000_000L) // 1,000,000 us
+        val jitterBuffer = AudioJitterBuffer(targetDepthMs = 120)
+        jitterBuffer.setClockFunction { fakeClock.nowMicros() }
+        val scheduler = PlaybackClockScheduler(fakeClock)
+        val fakeTransport = FakeSessionTransport()
+
+        val coordinator = PlaybackCoordinator(
+            isHost = true,
+            clock = fakeClock,
+            jitterBuffer = jitterBuffer,
+            scheduler = scheduler,
+            transport = fakeTransport,
+            scope = testScope
+        )
+        val controller = TransportController(
+            isHost = true,
+            coordinator = coordinator,
+            scheduler = scheduler,
+            clock = fakeClock,
+            jitterBuffer = jitterBuffer,
+            transport = fakeTransport,
+            scope = testScope
+        )
+
+        controller.setTrack("Song", "Artist", 180_000L)
+        controller.play()
+        fakeClock.advanceMillis(100L)
+        testScope.advanceTimeBy(100L)
+        testScope.runCurrent()
+
+        // Stream 6 initial frames and pause
+        repeat(6) { coordinator.streamAudioFrame(byteArrayOf(1, 2, 3, 4)) }
+        controller.pause()
+        fakeClock.advanceMillis(100L)
+        testScope.advanceTimeBy(100L)
+        testScope.runCurrent()
+        assertEquals(TransportStatus.PAUSED, controller.state.value.status)
+
+        // Stay paused for 3 full seconds (previously caused every resumed frame to drop as >40ms late)
+        fakeClock.advanceMillis(3_000L)
+        fakeTransport.broadcastPackets.clear()
+
+        // Resume playback
+        controller.play()
+        assertEquals(TransportStatus.BUFFERING, controller.state.value.status)
+        assertTrue(fakeTransport.broadcastPackets.single() is RoomBeatPacket.SessionSeek)
+
+        val resumedPts = coordinator.streamAudioFrame(byteArrayOf(5, 6, 7, 8))
+        assertTrue("Resumed frame PTS must be in the future relative to clock", resumedPts > fakeClock.nowMicros())
+        assertEquals(0L, jitterBuffer.getStats().latePacketsDropped)
+
+        // Advance lead time to reach PLAYING
+        fakeClock.advanceMicros(TransportController.SEEK_LEAD_TIME_MICROS)
+        testScope.advanceTimeBy(TransportController.SEEK_LEAD_TIME_MICROS / 1_000L)
+        testScope.runCurrent()
+        assertEquals(TransportStatus.PLAYING, controller.state.value.status)
+
+        controller.close()
+        coordinator.close()
+        jitterBuffer.close()
+    }
+
+    @Test
+    fun testRapidConsecutiveSeeksStayAlignedAndAcceptFrames() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        val testScope = TestScope(testDispatcher)
+
+        val fakeClock = FakeMonotonicClock(initialNanos = 5_000_000_000L)
+        val jitterBuffer = AudioJitterBuffer(targetDepthMs = 120)
+        jitterBuffer.setClockFunction { fakeClock.nowMicros() }
+        val scheduler = PlaybackClockScheduler(fakeClock)
+        val fakeTransport = FakeSessionTransport()
+
+        val coordinator = PlaybackCoordinator(
+            isHost = true,
+            clock = fakeClock,
+            jitterBuffer = jitterBuffer,
+            scheduler = scheduler,
+            transport = fakeTransport,
+            scope = testScope
+        )
+        val controller = TransportController(
+            isHost = true,
+            coordinator = coordinator,
+            scheduler = scheduler,
+            clock = fakeClock,
+            jitterBuffer = jitterBuffer,
+            transport = fakeTransport,
+            scope = testScope
+        )
+
+        controller.setTrack("Long Song", "Artist", 240_000L)
+        controller.play()
+        fakeClock.advanceMillis(100L)
+        testScope.advanceTimeBy(100L)
+        testScope.runCurrent()
+
+        // Rapid +10s, +10s, +10s taps
+        controller.seekTo(10_000L)
+        fakeClock.advanceMillis(50L)
+        controller.seekTo(20_000L)
+        fakeClock.advanceMillis(50L)
+        controller.seekTo(30_000L)
+
+        val expectedSeq = 30_000L * 1_000L / PlaybackCoordinator.FRAME_DURATION_MICROS
+        val expectedTargetUs = fakeClock.nowMicros() + TransportController.SEEK_LEAD_TIME_MICROS
+
+        assertEquals(expectedSeq, coordinator.currentChunkSeq)
+        assertEquals(expectedTargetUs, coordinator.targetPresentationTimeUs.value)
+        assertEquals(expectedTargetUs, jitterBuffer.targetStartTimeUs)
+
+        // Feed 6 prebuffer frames after rapid seeks -> none dropped
+        repeat(6) {
+            val pts = coordinator.streamAudioFrame(byteArrayOf(1, 2, 3, 4))
+            assertEquals(expectedTargetUs + (it * 20_000L), pts)
+        }
+        assertEquals(6, jitterBuffer.queuedFrames)
+        assertEquals(0L, jitterBuffer.getStats().latePacketsDropped)
+
+        fakeClock.advanceMicros(TransportController.SEEK_LEAD_TIME_MICROS)
+        testScope.advanceTimeBy(TransportController.SEEK_LEAD_TIME_MICROS / 1_000L)
+        testScope.runCurrent()
+        assertEquals(TransportStatus.PLAYING, controller.state.value.status)
+
+        controller.close()
+        coordinator.close()
+        jitterBuffer.close()
+    }
 }

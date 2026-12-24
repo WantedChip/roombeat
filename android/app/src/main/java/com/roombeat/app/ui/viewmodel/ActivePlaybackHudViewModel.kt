@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.roombeat.app.audio.AudioRmsAnalyzer
 import com.roombeat.app.audio.ChannelLevels
+import com.roombeat.app.audio.NativeAudioEngine
 import com.roombeat.app.session.PeerConnectionState
 import com.roombeat.app.session.PeerNode
 import com.roombeat.app.session.PeerSessionManager
@@ -106,6 +107,7 @@ class ActivePlaybackHudViewModel(
 
     companion object {
         const val TELEMETRY_REFRESH_INTERVAL_MS = 500L
+        const val LEVEL_METER_REFRESH_INTERVAL_MS = 50L
     }
 
     private val _uiState = MutableStateFlow(ActivePlaybackHudUiState())
@@ -128,6 +130,8 @@ class ActivePlaybackHudViewModel(
     var onSessionEndRequested: (() -> Unit)? = null
 
     private var telemetryLoopJob: Job? = null
+    private var levelMeterLoopJob: Job? = null
+    private var nativeAudioEngine: NativeAudioEngine? = null
     private var peersCollectorJob: Job? = null
     private var masterVolCollectorJob: Job? = null
     private var transportCollectorJob: Job? = null
@@ -244,6 +248,72 @@ class ActivePlaybackHudViewModel(
                 _uiState.update { it.copy(channelLevels = channelsMap.values.toList()) }
             }
         }
+        if (nativeAudioEngine != null && autoStartTelemetry) {
+            startLevelMeterLoop()
+        }
+    }
+
+    /**
+     * Binds the [NativeAudioEngine] so the live Sound Levels (VU) meter polls real-time
+     * RMS and peak values computed inside OboeAudioPlayer.
+     */
+    fun bindNativeAudioEngine(engine: NativeAudioEngine) {
+        this.nativeAudioEngine = engine
+        if (autoStartTelemetry) {
+            startLevelMeterLoop()
+        }
+    }
+
+    /**
+     * Starts periodic 50ms polling of native audio engine RMS/peak levels into [audioRmsAnalyzer].
+     */
+    fun startLevelMeterLoop() {
+        if (levelMeterLoopJob != null) return
+        levelMeterLoopJob = viewModelScope.launch {
+            while (isActive) {
+                pollLocalAudioLevels()
+                delay(LEVEL_METER_REFRESH_INTERVAL_MS)
+            }
+        }
+    }
+
+    fun stopLevelMeterLoop() {
+        levelMeterLoopJob?.cancel()
+        levelMeterLoopJob = null
+    }
+
+    internal fun pollLocalAudioLevels(timestampMs: Long = System.currentTimeMillis()) {
+        val analyzer = audioRmsAnalyzer ?: return
+        val engine = nativeAudioEngine ?: return
+        analyzer.updateLocalFromEngine(
+            engine = engine,
+            channelId = _uiState.value.localDeviceId,
+            name = "This phone",
+            timestampMs = timestampMs
+        )
+    }
+
+    /**
+     * Clears bound session/engine references when the Activity tears down the session,
+     * preventing duplicate teardown calls against already-closed native objects.
+     */
+    fun clearSessionBindings() {
+        stopLevelMeterLoop()
+        recoveryCollectorJob?.cancel()
+        recoveryCollectorJob = null
+        transportCollectorJob?.cancel()
+        transportCollectorJob = null
+        peersCollectorJob?.cancel()
+        peersCollectorJob = null
+        masterVolCollectorJob?.cancel()
+        masterVolCollectorJob = null
+        nativeAudioEngine = null
+        audioRmsAnalyzer?.clearAll()
+        teardownManager = null
+        playbackCoordinator = null
+        transportController = null
+        driftController = null
+        sessionManager = null
     }
 
     fun bindDriftController(controller: DriftCorrectionController) {
@@ -628,8 +698,13 @@ class ActivePlaybackHudViewModel(
     fun onSeek(positionMs: Long) {
         when (_uiState.value.activeSource) {
             ActiveAudioSource.LOCAL_MUSIC -> {
-                onLocalSeekRequested?.invoke(positionMs)
-                transportController?.seekTo(positionMs)
+                val controller = transportController
+                if (controller != null) {
+                    // TransportController owns seek orchestration (flush, re-anchor, single decoder seek, broadcast)
+                    controller.seekTo(positionMs)
+                } else {
+                    onLocalSeekRequested?.invoke(positionMs)
+                }
                 _uiState.update {
                     it.copy(transportState = it.transportState.copy(currentPositionMs = positionMs.coerceAtLeast(0L)))
                 }
@@ -729,16 +804,32 @@ class ActivePlaybackHudViewModel(
     fun endSession() {
         telemetryLoopJob?.cancel()
         telemetryLoopJob = null
-        onSessionEndRequested?.invoke()
-        sessionManager?.leaveRoom()
-        transportController?.close()
-        playbackCoordinator?.close()
-        teardownManager?.let { tm ->
-            viewModelScope.launch {
-                if (_uiState.value.isHost) {
-                    tm.teardownHostSession()
-                } else {
-                    tm.leaveSessionAsPeer()
+        stopLevelMeterLoop()
+        val endHook = onSessionEndRequested
+        val tm = teardownManager
+        val sm = sessionManager
+        val tc = transportController
+        val pc = playbackCoordinator
+        val isHostNow = _uiState.value.isHost
+
+        // Detach before invoking teardown hooks so secondary callers cannot double-teardown
+        teardownManager = null
+        nativeAudioEngine = null
+        audioRmsAnalyzer?.clearAll()
+
+        if (endHook != null) {
+            endHook.invoke()
+        } else {
+            sm?.leaveRoom()
+            tc?.close()
+            pc?.close()
+            tm?.let { manager ->
+                viewModelScope.launch {
+                    if (isHostNow) {
+                        manager.teardownHostSession()
+                    } else {
+                        manager.leaveSessionAsPeer()
+                    }
                 }
             }
         }
@@ -748,6 +839,7 @@ class ActivePlaybackHudViewModel(
     override fun onCleared() {
         super.onCleared()
         telemetryLoopJob?.cancel()
+        stopLevelMeterLoop()
         peersCollectorJob?.cancel()
         masterVolCollectorJob?.cancel()
         transportCollectorJob?.cancel()

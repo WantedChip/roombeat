@@ -304,4 +304,45 @@ class PlaybackCoordinatorTest {
         coordinator.close()
         jitterBuffer.close()
     }
+
+    @Test
+    fun testReanchorAlignsStreamSequenceAndPresentationTime() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        val testScope = TestScope(testDispatcher)
+
+        val fakeClock = FakeMonotonicClock(initialNanos = 10_000_000_000L) // 10,000,000 us
+        val jitterBuffer = AudioJitterBuffer(targetDepthMs = 120)
+        jitterBuffer.setClockFunction { fakeClock.nowMicros() }
+        val scheduler = PlaybackClockScheduler(fakeClock)
+        val fakeTransport = FakeSessionTransport()
+
+        val coordinator = PlaybackCoordinator(
+            isHost = true,
+            clock = fakeClock,
+            jitterBuffer = jitterBuffer,
+            scheduler = scheduler,
+            transport = fakeTransport,
+            scope = testScope
+        )
+
+        coordinator.startHostPlayback(mediaId = "track_seek")
+
+        // Simulate seeking to 45,000ms (seq = 2250) with fresh tTarget = 10,350,000us
+        val newSeq = 2250L
+        val newTargetUs = 10_350_000L
+        coordinator.reanchor(newStartSeq = newSeq, newTargetPresentationTimeUs = newTargetUs, reason = "test-seek")
+        jitterBuffer.flushAndSeek(newSeq, newTargetUs)
+
+        val pts0 = coordinator.streamAudioFrame(createSyntheticFrame(0))
+        val pts1 = coordinator.streamAudioFrame(createSyntheticFrame(1))
+
+        assertEquals(newTargetUs, pts0)
+        assertEquals(newTargetUs + 20_000L, pts1)
+        assertEquals(newSeq + 2L, coordinator.currentChunkSeq)
+        assertEquals(2, jitterBuffer.queuedFrames)
+        assertEquals(0L, jitterBuffer.getStats().latePacketsDropped)
+
+        coordinator.close()
+        jitterBuffer.close()
+    }
 }

@@ -156,6 +156,7 @@ class TransportController(
         val coordState = coordinator.state.value
         val coordTargetUs = coordinator.targetPresentationTimeUs.value
         if ((coordState == PlaybackState.SCHEDULING || coordState == PlaybackState.BUFFERING) && coordTargetUs > 0L) {
+            Log.i(TAG, "play(): already $coordState with targetUs=$coordTargetUs, awaiting trigger")
             _state.update { it.copy(status = TransportStatus.BUFFERING) }
             scheduledJob = scheduler.scheduleTrigger(coordTargetUs, scope) {
                 decoder?.resume()
@@ -166,10 +167,52 @@ class TransportController(
             return
         }
 
-        val nowUs = clock.nowMicros()
-        val tExec = nowUs + COMMAND_EXECUTION_DELAY_MICROS
+        // Duplicate Play while already playing should be a safe no-op so we don't clobber targetStartTimeUs.
+        if (coordState == PlaybackState.PLAYING && _state.value.isPlaying) {
+            Log.d(TAG, "play(): already PLAYING, ignoring duplicate play request")
+            return
+        }
 
+        val nowUs = clock.nowMicros()
+
+        // Resuming from pause: re-anchor timeline & flush jitter buffer so resumed frames
+        // are not dropped as late (>40ms past old targetPresentationTimeUs).
+        if (coordState == PlaybackState.PAUSED || _state.value.isPaused) {
+            val resumePosMs = (decoder?.positionUs?.value?.div(1_000L) ?: _state.value.currentPositionMs)
+                .coerceAtLeast(0L)
+            val newSeq = (resumePosMs * 1_000L) / PlaybackCoordinator.FRAME_DURATION_MICROS
+            val tTarget = nowUs + SEEK_LEAD_TIME_MICROS
+
+            Log.i(TAG, "play(resume): posMs=$resumePosMs newSeq=$newSeq targetUs=$tTarget leadMs=${SEEK_LEAD_TIME_MICROS / 1_000L}")
+
+            coordinator.reanchor(newStartSeq = newSeq, newTargetPresentationTimeUs = tTarget, reason = "resume")
+            jitterBuffer.flushAndSeek(newSeq, tTarget)
+
+            // Use SessionSeek so both host and existing peer builds flush stale buffers
+            // and re-arm their jitter buffer for the fresh presentation timestamp.
+            val resumePacket = RoomBeatPacket.SessionSeek(
+                positionMs = resumePosMs,
+                targetPresentationTime = tTarget
+            )
+            broadcastControlPacket(resumePacket)
+
+            _state.update { it.copy(status = TransportStatus.BUFFERING, currentPositionMs = resumePosMs) }
+
+            // Resume decoder immediately so frames pre-buffer during the 350ms lead window.
+            decoder?.resume()
+
+            scheduledJob = scheduler.scheduleTrigger(tTarget, scope) {
+                coordinator.resume()
+                _state.update { it.copy(status = TransportStatus.PLAYING) }
+                startPositionTicker()
+            }
+            return
+        }
+
+        val tExec = nowUs + COMMAND_EXECUTION_DELAY_MICROS
         val mediaId = _state.value.trackTitle.ifEmpty { "roombeat_track" }
+        Log.i(TAG, "play(start): media=$mediaId targetUs=$tExec leadMs=${COMMAND_EXECUTION_DELAY_MICROS / 1_000L}")
+
         val packet = RoomBeatPacket.SessionStart(
             mediaId = mediaId,
             targetPresentationTime = tExec,
@@ -203,6 +246,7 @@ class TransportController(
 
         val nowUs = clock.nowMicros()
         val tExec = nowUs + COMMAND_EXECUTION_DELAY_MICROS
+        Log.i(TAG, "pause(): posMs=${_state.value.currentPositionMs} execUs=$tExec")
 
         val packet = RoomBeatPacket.SessionPause(atPresentationTime = tExec)
         broadcastControlPacket(packet)
@@ -217,12 +261,11 @@ class TransportController(
 
     /**
      * Host Seek Flow:
-     * 1. Pauses/flushes active decoder.
-     * 2. Calculates target presentation time: $T_{target} = T_{now} + 350,000\mu\text{s}$.
-     * 3. Flushes host jitter buffer via [AudioJitterBuffer.flushAndSeek].
-     * 4. Broadcasts [RoomBeatPacket.SessionSeek] to all peers.
-     * 5. Seeks decoder to requested position.
-     * 6. Resumes streaming fresh chunks starting from new seek position.
+     * 1. Calculates target presentation time: $T_{target} = T_{now} + 350,000\mu\text{s}$.
+     * 2. Re-anchors [PlaybackCoordinator] and flushes host jitter buffer via [AudioJitterBuffer.flushAndSeek].
+     * 3. Broadcasts [RoomBeatPacket.SessionSeek] to all peers.
+     * 4. Seeks decoder to requested position and resumes immediately so frames pre-buffer
+     *    before $T_{target}$ arrives.
      */
     fun seekTo(positionMs: Long) {
         if (!isHost) {
@@ -233,21 +276,34 @@ class TransportController(
         scheduledJob?.cancel()
         stopPositionTicker()
 
-        val positionUs = positionMs.coerceAtLeast(0L) * 1_000L
+        val durationMs = _state.value.durationMs
+        val clampedPosMs = if (durationMs > 0L) {
+            positionMs.coerceIn(0L, durationMs)
+        } else {
+            positionMs.coerceAtLeast(0L)
+        }
+        val positionUs = clampedPosMs * 1_000L
         val nowUs = clock.nowMicros()
         val tTarget = nowUs + SEEK_LEAD_TIME_MICROS
 
-        // 1. Pause and seek active decoder
-        decoder?.pause()
-        decoder?.seekTo(positionUs)
-
-        // 2. Flush host jitter buffer aligned with decoder frame sequence
+        // 1. Bump decoder seek generation first so no stale pre-seek frames sneak in
         val newSeq = positionUs / PlaybackCoordinator.FRAME_DURATION_MICROS
+        val d = decoder
+        d?.seekTo(positionUs)
+
+        // 2. Align sequence number and presentation clock across coordinator + jitter buffer
+        coordinator.reanchor(newStartSeq = newSeq, newTargetPresentationTimeUs = tTarget, reason = "seek(${clampedPosMs}ms)")
         jitterBuffer.flushAndSeek(newSeq, tTarget)
+
+        // 3. Keep decoder running immediately to pre-buffer frames for tTarget.
+        //    (Waiting until tTarget to resume causes frame 0 to arrive late and be dropped.)
+        d?.resume()
+
+        Log.i(TAG, "seekTo(): posMs=$clampedPosMs newSeq=$newSeq targetUs=$tTarget hasDecoder=${d != null}")
 
         // 3. Broadcast SESSION_SEEK packet
         val packet = RoomBeatPacket.SessionSeek(
-            positionMs = positionMs,
+            positionMs = clampedPosMs,
             targetPresentationTime = tTarget
         )
         broadcastControlPacket(packet)
@@ -255,13 +311,13 @@ class TransportController(
         _state.update {
             it.copy(
                 status = TransportStatus.BUFFERING,
-                currentPositionMs = positionMs
+                currentPositionMs = clampedPosMs
             )
         }
 
-        // 4. Schedule resumption at T_target
+        // 4. Transition UI/state to PLAYING when T_target arrives
         scheduledJob = scheduler.scheduleTrigger(tTarget, scope) {
-            decoder?.resume()
+            coordinator.resume()
             _state.update { it.copy(status = TransportStatus.PLAYING) }
             startPositionTicker()
         }
@@ -282,12 +338,13 @@ class TransportController(
         stopPositionTicker()
 
         val nowUs = clock.nowMicros()
+        Log.i(TAG, "stop(): atUs=$nowUs")
         val packet = RoomBeatPacket.SessionStop(atPresentationTime = nowUs)
         broadcastControlPacket(packet)
 
         decoder?.stop()
         coordinator.handleSessionStop(packet)
-        jitterBuffer.reset()
+        runCatching { jitterBuffer.reset() }
 
         _state.update {
             it.copy(
@@ -311,6 +368,9 @@ class TransportController(
         val theta = currentClockOffsetMicros
         val tTargetLocal = if (isHost) packet.targetPresentationTime else packet.targetPresentationTime + theta
 
+        Log.i(TAG, "handleSessionStart: isHost=$isHost media=${packet.mediaId} localTargetUs=$tTargetLocal offsetUs=$theta")
+
+        jitterBuffer.reset()
         coordinator.handleSessionStart(packet)
         jitterBuffer.targetStartTimeUs = tTargetLocal
         val title = packet.mediaId.ifBlank { _state.value.trackTitle }
@@ -369,6 +429,7 @@ class TransportController(
         // Flush local jitter buffer aligned with target seek frame sequence
         val targetPositionUs = packet.positionMs.coerceAtLeast(0L) * 1_000L
         val newSeq = targetPositionUs / PlaybackCoordinator.FRAME_DURATION_MICROS
+        Log.i(TAG, "handleSessionSeek: isHost=$isHost posMs=${packet.positionMs} newSeq=$newSeq localTargetUs=$tTargetLocal offsetUs=$theta")
         jitterBuffer.flushAndSeek(newSeq, tTargetLocal)
 
         _state.update {

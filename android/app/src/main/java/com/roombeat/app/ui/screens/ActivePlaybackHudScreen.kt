@@ -313,13 +313,22 @@ fun ActivePlaybackHudContent(
 
                 // 4. Compact Sound Levels Visualizer
                 item {
-                    val channels = if (uiState.channelLevels.isNotEmpty()) {
-                        uiState.channelLevels
-                    } else {
-                        buildList {
-                            add(ChannelLevels(channelId = uiState.localDeviceId, name = "This phone"))
-                            uiState.peers.forEach { peer ->
-                                add(ChannelLevels(channelId = peer.id, name = peer.name))
+                    val levelsById = uiState.channelLevels.associateBy { it.channelId }
+                    val channels = buildList {
+                        add(
+                            levelsById[uiState.localDeviceId]
+                                ?: ChannelLevels(channelId = uiState.localDeviceId, name = "This phone")
+                        )
+                        uiState.peers.forEach { peer ->
+                            add(
+                                levelsById[peer.id]
+                                    ?: ChannelLevels(channelId = peer.id, name = peer.name)
+                            )
+                        }
+                        // Preserve any extra analyzed channels not yet mapped to local or peer IDs
+                        uiState.channelLevels.forEach { ch ->
+                            if (ch.channelId != uiState.localDeviceId && uiState.peers.none { it.id == ch.channelId }) {
+                                add(ch)
                             }
                         }
                     }

@@ -755,6 +755,7 @@ class MainActivity : ComponentActivity() {
                 playbackViewModel.bindTransportController(transportCtrl)
                 playbackViewModel.bindDriftController(drift)
                 playbackViewModel.bindAudioRmsAnalyzer(audioRmsAnalyzer)
+                playbackViewModel.bindNativeAudioEngine(engine)
                 teardownManager?.let { playbackViewModel.setTeardownCoordinator(it) }
                 if (spManager != null) {
                     playbackViewModel.bindSpotify(spManager, spotifyCommandDispatcher, spotifyDriftMonitor)
@@ -1076,6 +1077,7 @@ class MainActivity : ComponentActivity() {
                 playbackViewModel.bindTransportController(transportCtrl)
                 playbackViewModel.bindDriftController(drift)
                 playbackViewModel.bindAudioRmsAnalyzer(audioRmsAnalyzer)
+                playbackViewModel.bindNativeAudioEngine(engine)
                 teardownManager?.let { playbackViewModel.setTeardownCoordinator(it) }
                 if (spManager != null) {
                     playbackViewModel.bindSpotify(spManager, spotifyCommandDispatcher, null)
@@ -1225,11 +1227,27 @@ class MainActivity : ComponentActivity() {
 
         val existing = localAudioDecoder
         if (existing != null) {
-            existing.resume()
+            if (transportController == null) {
+                // Solo fallback without TransportController: re-anchor locally before resuming
+                val jb = ensureJitterBuffer()
+                val coord = playbackCoordinator
+                if (coord != null) {
+                    val resumePosUs = existing.positionUs.value.coerceAtLeast(0L)
+                    val newSeq = resumePosUs / PlaybackCoordinator.FRAME_DURATION_MICROS
+                    val tTarget = (System.nanoTime() / 1_000L) + TransportController.SEEK_LEAD_TIME_MICROS
+                    coord.reanchor(newSeq, tTarget, reason = "solo-resume")
+                    jb.flushAndSeek(newSeq, tTarget)
+                }
+                existing.resume()
+            } else {
+                Log.d(TAG, "Local decoder already exists (state=${existing.state.value}); deferring resume to TransportController")
+            }
             return
         }
 
-        ensureNativeAudioEngine()
+        val engine = ensureNativeAudioEngine()
+        playbackViewModel.bindAudioRmsAnalyzer(audioRmsAnalyzer)
+        playbackViewModel.bindNativeAudioEngine(engine)
         val jb = ensureJitterBuffer()
         val coordinator = playbackCoordinator ?: PlaybackCoordinator(
             isHost = true,
@@ -1472,6 +1490,36 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun teardownActiveSession() {
+        val hasActiveResources =
+            localAudioDecoder != null ||
+                isCaptureServiceBound ||
+                isCaptureActive ||
+                pendingProjectionResult != null ||
+                spotifyCommandDispatcher != null ||
+                spotifyDriftMonitor != null ||
+                transportController != null ||
+                playbackCoordinator != null ||
+                driftController != null ||
+                calibrationEngine != null ||
+                multicastHealthProbe != null ||
+                lanAdvertiser != null ||
+                lanDiscoveryManager != null ||
+                nsdHostService != null ||
+                multicastBroadcaster != null ||
+                multicastReceiver != null ||
+                hostServer != null ||
+                clientSocket != null ||
+                sessionManager != null ||
+                jitterBuffer != null ||
+                audioEngine != null ||
+                teardownManager != null
+
+        if (!hasActiveResources) {
+            return
+        }
+
+        playbackViewModel.clearSessionBindings()
+
         discoveryRoomsJob?.cancel()
         discoveryRoomsJob = null
         discoveryStateJob?.cancel()

@@ -364,4 +364,38 @@ class ActivePlaybackHudViewModelTest {
         assertEquals("Blue Hair", state.transportState.trackTitle)
         assertEquals("Playing from host", state.transportState.artist)
     }
+
+    @Test
+    fun testPollLocalAudioLevelsUpdatesAnalyzerAndClearResets() {
+        val analyzer = com.roombeat.app.audio.AudioRmsAnalyzer()
+        val levelBridge = object : AudioEngineBridge {
+            override fun initEngine(): Int = 0
+            override fun startStream(): Int = 0
+            override fun stopStream(): Int = 0
+            override fun getAudioLatencyMillis(): Int = 10
+            override fun teardownEngine(): Int = 0
+            override fun getAudioLevels(outLevels: FloatArray): Boolean {
+                outLevels[0] = 0.25f
+                outLevels[1] = 0.50f
+                outLevels[2] = 0.40f
+                outLevels[3] = 0.70f
+                return true
+            }
+        }
+        val levelEngine = NativeAudioEngine(levelBridge)
+        viewModel.setRoomInfo("Studio", "sess_vu", isHost = true, localDeviceId = "host_vu")
+        viewModel.bindAudioRmsAnalyzer(analyzer)
+        viewModel.bindNativeAudioEngine(levelEngine)
+
+        viewModel.pollLocalAudioLevels(timestampMs = 1_000L)
+
+        val local = analyzer.getChannel("host_vu")
+        assertNotNull(local)
+        assertEquals("This phone", local?.name)
+        assertTrue((local?.leftRmsDbfs ?: -60f) > -20f)
+        assertTrue((local?.rightRmsDbfs ?: -60f) > -10f)
+
+        viewModel.clearSessionBindings()
+        assertNull(analyzer.getChannel("host_vu"))
+    }
 }
