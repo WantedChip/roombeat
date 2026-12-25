@@ -123,6 +123,84 @@ jobs:
           fi
         shell: bash
 
+      - name: Generate Release Notes with Changelog
+        env:
+          TAG: ${{ steps.vars.outputs.tag }}
+        run: |
+          VERSION="${TAG#v}"
+          CHANGELOG_PATH="../CHANGELOG.md"
+          OUT_PATH="../release-notes.md"
+
+          # Find the previous release tag (if any) for the compare link
+          PREV_TAG=$(git tag --list 'v*' --sort=-v:refname | awk -v cur="$TAG" 'found{print; exit} $0==cur{found=1}')
+
+          # Extract the matching version section from CHANGELOG.md
+          CHANGES=""
+          if [ -f "$CHANGELOG_PATH" ]; then
+            CHANGES=$(awk -v ver="$VERSION" '
+              index($0, "## [" ver "]") == 1 { in_section = 1; next }
+              in_section && ($0 ~ /^## \[/ || $0 ~ /^---[[:space:]]*$/) { exit }
+              in_section { print }
+            ' "$CHANGELOG_PATH" | sed '/./,$!d')
+          fi
+
+          LINKS="📄 **[View Full Changelog](https://github.com/WantedChip/RoomBeat/blob/${TAG}/CHANGELOG.md)**"
+          if [ -n "$PREV_TAG" ]; then
+            LINKS="${LINKS} · **[Full Diff (${PREV_TAG}...${TAG})](https://github.com/WantedChip/RoomBeat/compare/${PREV_TAG}...${TAG})**"
+          fi
+
+          {
+            echo "## 🎛️ RoomBeat ${TAG}"
+            echo ""
+            echo "Perceptually-synchronized audio playback across a room full of Android phones on the same local network. 100% offline, zero cloud relay, sub-10ms acoustic synchronization."
+            echo ""
+            if [ -n "$CHANGES" ]; then
+              echo "---"
+              echo ""
+              echo "### 📝 What's Changed"
+              echo ""
+              echo "$CHANGES"
+              echo ""
+            fi
+            echo "$LINKS"
+            cat <<'EOF'
+
+          ---
+
+          ### 📦 Downloadable Release Artifacts
+
+          | Artifact | Description | Target Use Case |
+          | :--- | :--- | :--- |
+          | **`app-release.apk`** | **Universal Standalone Release APK** | Recommended for direct sideloading on any Android phone (bundles all architectures). |
+          | **`app-arm64-v8a-release.apk`** | **64-bit ARM Release APK (<12MB)** | Optimized for modern smartphones (Pixel, Galaxy, OnePlus, Xiaomi). |
+          | **`app-armeabi-v7a-release.apk`** | **32-bit ARM Release APK (<10MB)** | Optimized for older or budget Android phones. |
+          | **`app-x86_64-release.apk`** | **64-bit x86 Release APK (<13MB)** | Optimized for tablets, Chromebooks, and emulators. |
+          | **`app-release.aab`** | **Google Play App Bundle** | Official bundle for Google Play Console submission. |
+          | **`native-debug-symbols.zip`** | **C++ Native Debug Symbols** | For Play Console de-obfuscation of native Oboe/Opus crashes. |
+          | **`app-debug.apk`** | **Developer Debug APK** | Developer build with logging and unstripped debug tables. |
+          | **`app-debug-androidTest.apk`** | **Android Instrumentation Test APK** | Contains the 8-device stress test suite. |
+
+          ---
+
+          ### 🔐 Verification & Integrity
+          Verify downloaded artifact integrity using `SHA256SUMS.txt`:
+          ```bash
+          sha256sum -c SHA256SUMS.txt
+          ```
+
+          ---
+
+          ### 📖 Documentation
+          - [Getting Started Guide](https://github.com/WantedChip/RoomBeat/blob/main/docs/getting-started.md)
+          - [Audio Sources](https://github.com/WantedChip/RoomBeat/blob/main/docs/audio-sources.md)
+          - [Network & Hotspot Guide](https://github.com/WantedChip/RoomBeat/blob/main/docs/network-and-hotspot.md)
+          - [Troubleshooting FAQs](https://github.com/WantedChip/RoomBeat/blob/main/docs/troubleshooting.md)
+          EOF
+          } > "$OUT_PATH"
+          echo "=== Generated Release Notes ==="
+          cat "$OUT_PATH"
+        shell: bash
+
       - name: Publish GitHub Release with Artifacts
         uses: softprops/action-gh-release@v3
         with:
@@ -130,43 +208,9 @@ jobs:
           name: RoomBeat ${{ steps.vars.outputs.tag }}
           draft: false
           prerelease: false
+          body_path: release-notes.md
           files: |
             release-artifacts/*.apk
             release-artifacts/*.aab
             release-artifacts/*.zip
             release-artifacts/SHA256SUMS.txt
-          body: |
-            ## 🎛️ RoomBeat ${{ steps.vars.outputs.tag }}
-
-            Perceptually-synchronized audio playback across a room full of Android phones on the same local network. 100% offline, zero cloud relay, sub-10ms acoustic synchronization.
-
-            ---
-
-            ### 📦 Downloadable Release Artifacts
-
-            | Artifact | Description | Target Use Case |
-            | :--- | :--- | :--- |
-            | **`app-release.apk`** | **Universal Standalone Release APK** | Recommended for direct sideloading on any Android phone (bundles all architectures). |
-            | **`app-arm64-v8a-release.apk`** | **64-bit ARM Release APK (<12MB)** | Optimized for modern smartphones (Pixel, Galaxy, OnePlus, Xiaomi). |
-            | **`app-armeabi-v7a-release.apk`** | **32-bit ARM Release APK (<10MB)** | Optimized for older or budget Android phones. |
-            | **`app-x86_64-release.apk`** | **64-bit x86 Release APK (<13MB)** | Optimized for tablets, Chromebooks, and emulators. |
-            | **`app-release.aab`** | **Google Play App Bundle** | Official bundle for Google Play Console submission. |
-            | **`native-debug-symbols.zip`** | **C++ Native Debug Symbols** | For Play Console de-obfuscation of native Oboe/Opus crashes. |
-            | **`app-debug.apk`** | **Developer Debug APK** | Developer build with logging and unstripped debug tables. |
-            | **`app-debug-androidTest.apk`** | **Android Instrumentation Test APK** | Contains the 8-device stress test suite. |
-
-            ---
-
-            ### 🔐 Verification & Integrity
-            Verify downloaded artifact integrity using `SHA256SUMS.txt`:
-            ```bash
-            sha256sum -c SHA256SUMS.txt
-            ```
-
-            ---
-
-            ### 📖 Documentation
-            - [Getting Started Guide](https://github.com/WantedChip/RoomBeat/blob/main/docs/getting-started.md)
-            - [Audio Sources](https://github.com/WantedChip/RoomBeat/blob/main/docs/audio-sources.md)
-            - [Network & Hotspot Guide](https://github.com/WantedChip/RoomBeat/blob/main/docs/network-and-hotspot.md)
-            - [Troubleshooting FAQs](https://github.com/WantedChip/RoomBeat/blob/main/docs/troubleshooting.md)
