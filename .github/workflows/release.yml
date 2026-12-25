@@ -172,9 +172,9 @@ jobs:
           | Artifact | Description | Target Use Case |
           | :--- | :--- | :--- |
           | **`app-release.apk`** | **Universal Standalone Release APK** | Recommended for direct sideloading on any Android phone (bundles all architectures). |
-          | **`app-arm64-v8a-release.apk`** | **64-bit ARM Release APK (<12MB)** | Optimized for modern smartphones (Pixel, Galaxy, OnePlus, Xiaomi). |
-          | **`app-armeabi-v7a-release.apk`** | **32-bit ARM Release APK (<10MB)** | Optimized for older or budget Android phones. |
-          | **`app-x86_64-release.apk`** | **64-bit x86 Release APK (<13MB)** | Optimized for tablets, Chromebooks, and emulators. |
+          | **`app-arm64-v8a-release.apk`** | **64-bit ARM Release APK** | Optimized for modern smartphones (Pixel, Galaxy, OnePlus, Xiaomi). |
+          | **`app-armeabi-v7a-release.apk`** | **32-bit ARM Release APK** | Optimized for older or budget Android phones. |
+          | **`app-x86_64-release.apk`** | **64-bit x86 Release APK** | Optimized for tablets, Chromebooks, and emulators. |
           | **`app-release.aab`** | **Google Play App Bundle** | Official bundle for Google Play Console submission. |
           | **`native-debug-symbols.zip`** | **C++ Native Debug Symbols** | For Play Console de-obfuscation of native Oboe/Opus crashes. |
           | **`app-debug.apk`** | **Developer Debug APK** | Developer build with logging and unstripped debug tables. |
